@@ -57,7 +57,7 @@ def main() -> None:
 
             for window in list(webview.windows):
                 window.destroy()
-        except Exception:
+        except Exception:  # noqa: BLE001 - closing the window is best effort on every GUI backend
             pass
         server.should_exit = True
 
@@ -93,7 +93,7 @@ def main() -> None:
             server.should_exit = True
             thread.join(timeout=15)  # let a running analysis step finish and the engines quit
             return
-        except Exception as exc:  # no GUI backend (e.g. missing GTK/Qt on Linux)
+        except Exception as exc:  # no GUI backend (e.g. missing GTK/Qt on Linux)  # noqa: BLE001 - any GUI backend failure falls back to the browser
             print(f"Native window unavailable ({exc}); opening the browser instead.")
 
     webbrowser.open(url)

@@ -1,7 +1,9 @@
 import sqlite3
+from pathlib import Path
+
+from conftest import SAMPLE
 
 from chezz import ingest
-from conftest import SAMPLE
 
 
 def test_import_list_and_filters(client):
@@ -63,7 +65,7 @@ def test_backup_and_export(client, cfg):
 
     exp = client.post("/api/export").json()
     assert exp["count"] == 14
-    text = open(exp["path"], encoding="utf-8").read()
+    text = Path(exp["path"]).read_text(encoding="utf-8")
     assert "[%clk" in text
     assert len(list(ingest.iter_games(text))) == 14
     # Round trip: exported PGN re-imports as pure duplicates.

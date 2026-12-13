@@ -24,10 +24,11 @@ export async function renderInsights(root: HTMLElement): Promise<View> {
   function paintFilters() {
     const from = h('input', { type: 'date', value: filters.date_from ?? '', title: 'From date', class: filters.date_from ? 'active' : '' });
     from.addEventListener('change', () => { filters.date_from = from.value || undefined; void load(); });
+    const labelled = (text: string, control: HTMLElement) => h('label', { class: 'filter-field' }, h('span', { class: 'field-label' }, text), control);
     fill(filterBar,
-      select('color', 'Both colors', [['white', 'As White'], ['black', 'As Black']]),
-      select('time_class', 'Any time control', meta.time_classes.map((t) => [t, t[0].toUpperCase() + t.slice(1)])),
-      from,
+      labelled('Colour', select('color', 'Both colours', [['white', 'As White'], ['black', 'As Black']])),
+      labelled('Time control', select('time_class', 'Any', meta.time_classes.map((t) => [t, t[0].toUpperCase() + t.slice(1)]))),
+      labelled('Games from', from),
     );
   }
 
@@ -39,15 +40,27 @@ export async function renderInsights(root: HTMLElement): Promise<View> {
     return undefined;
   }
 
-  function actions(w: Weakness): HTMLElement[] {
-    const out: HTMLElement[] = [];
-    const lesson = lessonFor(w);
-    if (w.theme) out.push(h('a', { class: 'btn ghost sm', href: `#/puzzles?theme=${w.theme}` }, 'Practice'));
-    if (w.kind === 'phase' && w.phase === 'endgame') out.push(h('a', { class: 'btn ghost sm', href: '#/play?tab=endgames' }, 'Endgame practice'));
-    if (w.kind === 'opening') out.push(h('a', { class: 'btn ghost sm', href: '#/openings' }, 'Opening drill'));
-    if (w.kind === 'time') out.push(h('span', { class: 'muted small' }, 'Tip: spend your time early on critical moves, not on routine ones.'));
-    if (lesson) out.push(h('a', { class: 'btn ghost sm', href: `#/lessons/${lesson.id}` }, `Lesson: ${lesson.title}`));
-    return out;
+  /** One main action for the row, plus the matching lesson as a plain link. */
+  function actions(w: Weakness, first: boolean): { main: HTMLElement | null; lesson: HTMLElement | null } {
+    const cls = `btn ${first ? 'primary' : 'ghost'} sm`;
+    const l = lessonFor(w);
+    const main = w.theme
+      ? h('a', { class: cls, href: `#/puzzles?theme=${w.theme}` }, 'Practice')
+      : w.kind === 'phase' && w.phase === 'endgame'
+        ? h('a', { class: cls, href: '#/play?tab=endgames' }, 'Endgame practice')
+        : w.kind === 'opening'
+          ? h('a', { class: cls, href: '#/openings' }, 'Drill openings')
+          : w.kind === 'time'
+            ? h('span', { class: 'muted small' }, 'Spend your time early, on the critical moves.')
+            : null;
+    return { main, lesson: l ? h('a', { class: 'lesson-link', href: `#/lessons/${l.id}` }, `Lesson: ${l.title}`) : null };
+  }
+
+  /** The row's cost in its own unit: tactics count errors a game, phases the errors above your usual rate. */
+  function cost(w: Weakness): string {
+    if (w.kind === 'tactic') return `${w.score.toFixed(1)} a game`;
+    if (w.kind === 'opening') return 'low score';
+    return `+${w.score.toFixed(1)} errors a game`;
   }
 
   /** Horizontal bar; value relative to max. */
@@ -63,7 +76,22 @@ export async function renderInsights(root: HTMLElement): Promise<View> {
       return;
     }
     const per = (n: number) => (n / s.games).toFixed(1);
-    const tile = (label: string, value: string) => h('div', { class: 'card tile' }, h('div', { class: 'muted small' }, label), h('div', { class: 'tile-num' }, value));
+    const games = s.games === 1 ? '1 analysed game' : `${s.games} analysed games`;
+    const summary = `Across ${games} your accuracy averages ${s.accuracy != null ? s.accuracy.toFixed(1) : 'unknown'}. `
+      + `You make ${per(s.errors)} errors a game, and ${per(s.blunders)} of them are blunders.`;
+    const topScore = Math.max(0.01, ...p.weaknesses.map((w) => w.score));
+    // The first row that has a practice button gets the primary one.
+    const firstAction = p.weaknesses.findIndex((w) => w.theme || w.kind === 'opening' || (w.kind === 'phase' && w.phase === 'endgame'));
+    const tacticOf = (w: Weakness) => (w.kind === 'tactic' ? p.tactics.find((t) => t.tag === w.tag) : undefined);
+    const costBar = (w: Weakness) => {
+      const width = (100 * w.score) / topScore;
+      const t = tacticOf(w);
+      if (!t || !(t.allowed + t.missed)) return h('div', { class: 'hbar' }, h('span', { style: `width:${width}%;background:var(--accent)` }));
+      const share = (n: number) => (width * n) / (t.allowed + t.missed);
+      return h('div', { class: 'hbar stacked', title: `${t.allowed} allowed, ${t.missed} missed` },
+        h('span', { style: `width:${share(t.allowed)}%;background:${slot(0)}` }),
+        h('span', { style: `width:${share(t.missed)}%;background:${slot(1)}` }));
+    };
 
     const maxTag = Math.max(1, ...p.tactics.map((t) => t.allowed + t.missed));
     const tacticRows = p.tactics.filter((t) => t.allowed + t.missed > 0);
@@ -74,18 +102,21 @@ export async function renderInsights(root: HTMLElement): Promise<View> {
 
     fill(
       body,
-      h('div', { class: 'tiles' },
-        tile('Games analysed', String(s.games)),
-        tile('Average accuracy', s.accuracy != null ? s.accuracy.toFixed(1) : '–'),
-        tile('Errors per game', per(s.errors)),
-        tile('Blunders per game', per(s.blunders)),
-      ),
-      h('section', { class: 'card' }, h('h3', {}, 'Your biggest weaknesses'),
+      h('p', { class: 'insight-summary' }, summary),
+      h('section', { class: 'card' },
+        h('div', { class: 'row gap' }, h('h3', {}, 'What costs you the most'), h('span', { class: 'spacer' }),
+          p.tactics.length ? h('div', { class: 'legend' }, h('span', {}, h('i', { style: `background:${slot(0)}` }), 'Allowed'),
+            h('span', {}, h('i', { style: `background:${slot(1)}` }), 'Missed')) : null),
         p.weaknesses.length
-          ? h('ol', { class: 'weak-list' }, p.weaknesses.map((w) => h('li', {},
-              h('div', { class: 'row gap' }, h('strong', {}, w.label), h('span', { class: 'muted small' }, w.detail), h('span', { class: 'spacer' }),
-                h('span', { class: 'chip' }, `${w.score.toFixed(1)} / game`)),
-              h('div', { class: 'row gap wrap' }, actions(w)))))
+          ? h('ol', { class: 'cost-list' }, p.weaknesses.map((w, i) => {
+              const a = actions(w, i === firstAction);
+              return h('li', { class: 'cost-row' },
+                h('span', { class: 'cost-rank' }, String(i + 1)),
+                h('div', { class: 'cost-text' }, h('strong', {}, w.label), h('span', { class: 'muted small' }, w.detail), a.lesson),
+                h('div', { class: 'cost-bar' }, costBar(w)),
+                h('span', { class: 'cost-num' }, cost(w)),
+                h('div', { class: 'cost-action' }, a.main));
+            }))
           : h('p', { class: 'muted' }, 'No clear weakness yet. Analyze more games for a sharper picture.')),
       h('div', { class: 'insight-grid' },
         h('section', { class: 'card' }, h('h3', {}, 'Tactics'),

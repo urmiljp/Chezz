@@ -1,7 +1,7 @@
 """Routes for the weakness profile, puzzles, lessons, opening trainer, today's plan and progress."""
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
@@ -103,7 +103,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         try:
             importer.start(path)
         except (RuntimeError, FileNotFoundError) as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         return importer.state
 
     @app.post("/api/pick-file")
@@ -116,7 +116,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
                 res = webview.windows[0].create_file_dialog(
                     webview.OPEN_DIALOG, file_types=("Lichess puzzles (*.zst;*.csv)", "All files (*.*)"))
                 return {"path": res[0] if res else None, "supported": True}
-        except Exception:
+        except Exception:  # noqa: BLE001 - no native file dialog: the UI falls back to typing a path
             pass
         return {"path": None, "supported": False}
 
@@ -131,7 +131,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         try:
             return puzzles.record_attempt(con, puzzle_id, body.solved, body.hints, body.seconds)
         except KeyError:
-            raise HTTPException(404, "Puzzle not found")
+            raise HTTPException(404, "Puzzle not found") from None
 
     # ---------- lessons ----------
 
@@ -141,25 +141,25 @@ def register(app: FastAPI, ctx: Ctx) -> None:
 
     @app.get("/api/lessons/{lesson_id}")
     def lesson(lesson_id: str, con=Depends(get_con)):
-        l = lessons.get(lesson_id)
-        if l is None:
+        les = lessons.get(lesson_id)
+        if les is None:
             raise HTTPException(404, "Lesson not found")
         prog = con.execute("SELECT * FROM lesson_progress WHERE lesson_id = ?", (lesson_id,)).fetchone()
-        return {**l, "progress": dict(prog) if prog else None}
+        return {**les, "progress": dict(prog) if prog else None}
 
     @app.post("/api/lessons/{lesson_id}/progress")
     def lesson_progress(lesson_id: str, body: LessonProgress, con=Depends(get_con)):
         try:
             return lessons.save_progress(con, lesson_id, body.examples_done, body.drill_correct, body.drill_total, body.completed)
         except KeyError:
-            raise HTTPException(404, "Lesson not found")
+            raise HTTPException(404, "Lesson not found") from None
 
     @app.post("/api/lessons/{lesson_id}/repertoire")
     def lesson_repertoire(lesson_id: str, con=Depends(get_con)):
         try:
             return lessons.add_to_repertoire(con, lesson_id)
         except KeyError:
-            raise HTTPException(404, "Not an opening lesson")
+            raise HTTPException(404, "Not an opening lesson") from None
 
     # ---------- openings ----------
 
@@ -176,14 +176,14 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         try:
             return openings.explore(con, _color(color), fen)
         except ValueError:
-            raise HTTPException(400, "Invalid FEN")
+            raise HTTPException(400, "Invalid FEN") from None
 
     @app.post("/api/openings/repertoire")
     def set_repertoire(body: RepertoireBody, con=Depends(get_con)):
         try:
             openings.set_move(con, _color(body.color), body.fen, body.line, body.uci)
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         return openings.explore(con, body.color, body.fen)
 
     @app.get("/api/openings/drill")
@@ -195,7 +195,7 @@ def register(app: FastAPI, ctx: Ctx) -> None:
         try:
             return openings.grade_card(con, _color(body.color), body.epd, body.correct)
         except KeyError:
-            raise HTTPException(404, "Card not found")
+            raise HTTPException(404, "Card not found") from None
 
     @app.get("/api/openings/deviations")
     def deviations(limit: int = 30, con=Depends(get_con)):

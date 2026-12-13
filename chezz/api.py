@@ -13,8 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import analysis, api_play, api_train, db, ingest, openings, play, tactics
-from .filters import game_filters
 from .config import ROOT, Config
+from .filters import game_filters
 
 WEB_DIST = ROOT / "web" / "dist"
 SAMPLE_PGN = ROOT / "samples" / "games.pgn"
@@ -160,7 +160,7 @@ def create_app(cfg: Config, start_worker: bool = True) -> FastAPI:
             f"SELECT {LIST_COLUMNS}, "
             "(SELECT group_concat(tag, char(31)) FROM game_tags WHERE game_id = g.id) AS tag_list "
             f"FROM games g{where} ORDER BY g.date DESC, g.id DESC LIMIT ? OFFSET ?",
-            params + [min(limit, 500), offset],
+            [*params, min(limit, 500), offset],
         ).fetchall()
         return {"total": total, "games": [_game_dict(r) for r in rows]}
 
@@ -262,6 +262,8 @@ def create_app(cfg: Config, start_worker: bool = True) -> FastAPI:
         return {
             "queued": con.execute("SELECT count(*) FROM analysis_runs WHERE status = 'queued'").fetchone()[0],
             "running": dict(running) if running else None,
+            "running_count": con.execute("SELECT count(*) FROM analysis_runs WHERE status = 'running'").fetchone()[0],
+            "workers": worker.workers,
             "unanalyzed": con.execute(f"SELECT count(*) FROM games g WHERE {UNANALYZED}").fetchone()[0],
         }
 
@@ -337,7 +339,7 @@ def create_app(cfg: Config, start_worker: bool = True) -> FastAPI:
         folder = cfg.data_dir / body.which
         folder.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
-            os.startfile(folder)  # noqa: S606 - local desktop app
+            os.startfile(folder)
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
         return {"ok": True}

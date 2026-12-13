@@ -2,9 +2,9 @@ import io
 
 import chess.pgn
 import pytest
+from conftest import SAMPLE
 
 from chezz import ingest
-from conftest import SAMPLE
 
 CHESSCOM = """[Event "Live Chess"]
 [Site "Chess.com"]

@@ -9,7 +9,8 @@ username = ""          # e.g. "your_username" -- games are reviewed from this pl
 # Full path to the Stockfish binary, e.g. "C:/tools/stockfish/stockfish.exe" or "/usr/games/stockfish".
 # Leave empty to auto-detect: `stockfish` on PATH, ./engine/stockfish*, /usr/games (Debian/Ubuntu), or a winget install on Windows.
 path = ""
-threads = 2
+threads = 1         # CPU threads per engine; 1 is fastest (more games at once beats more threads per game)
+workers = 0         # games analysed at the same time, one engine each; 0 = auto (cores / threads, at most 4)
 hash = 256          # MB
 depth = 16
 movetime_ms = 0     # if > 0, use a fixed time per move instead of depth

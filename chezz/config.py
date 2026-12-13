@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 class Config:
     usernames: list[str] = field(default_factory=list)
     engine_path: str = ""
-    threads: int = 2
+    threads: int = 1  # per engine; at a fixed depth more engines beat more threads (docs/STATUS.md)
+    workers: int = 0  # analysis engines run in parallel; 0 = auto
     hash_mb: int = 256
     depth: int = 16
     movetime_ms: int = 0
@@ -40,7 +41,8 @@ def load_config(path: Path | str | None = None) -> Config:
     return Config(
         usernames=[n.strip() for n in names if n.strip()],
         engine_path=engine.get("path", ""),
-        threads=int(engine.get("threads", 2)),
+        threads=int(engine.get("threads", 1)),
+        workers=int(engine.get("workers", 0)),
         hash_mb=int(engine.get("hash", 256)),
         depth=int(engine.get("depth", 16)),
         movetime_ms=int(engine.get("movetime_ms", 0)),

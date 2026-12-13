@@ -113,9 +113,33 @@ def test_migrations_add_columns(tmp_path):
     con = db.connect(path)
     con.execute("ALTER TABLE games DROP COLUMN reviewed_at")
     con.execute("ALTER TABLE analysis_runs DROP COLUMN tagged")
+    con.execute("PRAGMA user_version = 0")  # databases from before migrations were versioned
     con.close()
     db.init_db(path)
     con = db.connect(path)
     assert "reviewed_at" in {r["name"] for r in con.execute("PRAGMA table_info(games)")}
     assert "tagged" in {r["name"] for r in con.execute("PRAGMA table_info(analysis_runs)")}
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     con.close()
+    assert len(list((tmp_path / "backups").glob("chezz-pre-v*.db"))) == 1  # backed up before migrating
+
+
+def test_migration_keeps_data_and_resets_own_puzzle_ratings(tmp_path):
+    path = tmp_path / "v4.db"
+    db.init_db(path)
+    con = db.connect(path)
+    con.execute("ALTER TABLE move_evals DROP COLUMN second_win")
+    con.execute("INSERT INTO games (dedupe_key, pgn) VALUES ('k', '1. e4 *')")
+    con.execute("INSERT INTO puzzles (source, source_id, fen, moves, rating) VALUES ('own', 'g:1', 'x', 'a', 1900)")
+    db.kv_set(con, "puzzle_rating", 1432.6)
+    con.execute("PRAGMA user_version = 4")  # released v0.2 schema
+    con.commit()
+    con.close()
+    db.init_db(path)
+    db.init_db(path)  # second start: nothing left to do, no second backup
+    con = db.connect(path)
+    assert con.execute("SELECT count(*) FROM games").fetchone()[0] == 1
+    assert "second_win" in {r["name"] for r in con.execute("PRAGMA table_info(move_evals)")}
+    assert con.execute("SELECT rating FROM puzzles").fetchone()[0] == 1433
+    con.close()
+    assert len(list((tmp_path / "backups").glob("*.db"))) == 1

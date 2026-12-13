@@ -32,9 +32,9 @@ def register(app: FastAPI, ctx) -> None:
         try:
             move = ctx.engine.move(body.fen, max(400, min(3200, body.elo)))
         except RuntimeError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         board = chess.Board(body.fen)
         return {"uci": move.uci(), "san": board.san(move)}
 
@@ -48,7 +48,7 @@ def register(app: FastAPI, ctx) -> None:
             gid = play.save_game(con, ctx.cfg.usernames, body.start_fen, body.moves, body.user_color,
                                  body.result, body.elo, body.termination)
         except ValueError as exc:
-            raise HTTPException(400, str(exc))
+            raise HTTPException(400, str(exc)) from exc
         if gid and ctx.worker.engine_path:
             analysis.queue_game(con, ctx.cfg, gid)
             ctx.worker.notify()
@@ -63,4 +63,4 @@ def register(app: FastAPI, ctx) -> None:
         try:
             return play.record_endgame(con, endgame_id, body.success)
         except KeyError:
-            raise HTTPException(404, "Endgame not found")
+            raise HTTPException(404, "Endgame not found") from None

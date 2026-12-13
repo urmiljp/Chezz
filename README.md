@@ -41,7 +41,7 @@
 |---|---|
 | **Today's plan** | Every day: 5 puzzles, 1 lesson and 1 game to review, chosen from your weakest areas. Streak and rating trend at a glance. |
 | **Library** | Import PGN files from chess.com, lichess or anywhere else. Duplicates are skipped. Filter by date, colour, result, opening, time control and your own tags; star games and write notes. |
-| **Game review** | Stockfish checks every move and labels it *Best*, *Good*, *Inaccuracy*, *Mistake* or *Blunder*. You get an accuracy score per side, an eval graph with clickable critical moments, the engine's best line, plain-English explanations, and warnings when you were low on the clock. |
+| **Game review** | Stockfish checks every move and labels it *Book*, *Best*, *Good*, *Inaccuracy*, *Mistake* or *Blunder*, and points out *only moves* and *missed chances*. You get an accuracy score per side, an eval graph with clickable critical moments, the engine's best line, plain-English explanations, and warnings when you were low on the clock. |
 | **Insights** | Your weakness profile across all games: which game phase, which tactic (hanging pieces, forks, pins, skewers, back-rank, discovered attacks, missed mates), which openings and how time pressure costs you. |
 | **Puzzles** | Puzzles made from your own blunders, plus (optionally) millions of rated puzzles from the free Lichess database. Hints, retries, solution playback, a personal puzzle rating, and failed puzzles come back on a spaced-repetition schedule. |
 | **Lessons** | 32 short lessons on core tactics, basic mates, opening principles, key endgames and popular openings. Each has an explanation, interactive examples and a 10-puzzle drill. Lessons that match your weaknesses are recommended. |
@@ -242,8 +242,9 @@ A good daily routine: open **Today**, do the five puzzles, the lesson and the ga
 takes 15–30 minutes, and everything in it is chosen from your own mistakes.
 
 ### Today
-Your plan for the day, plus your streak, puzzle rating trend and the weakness to focus on. It is
-regenerated each day from your latest weakness profile.
+A checklist for the day (puzzles, a lesson, a game to review), your last 7 days of activity and
+streak, and your puzzle rating and accuracy trends. It is regenerated each day from your latest
+weakness profile; the line under the checklist names the weakness the plan is working on.
 
 ### Library
 - **Import PGN** (or press `I`), **Analyze all**, and search (`/`) by player, opening, event or notes.
@@ -252,19 +253,31 @@ regenerated each day from your latest weakness profile.
 - **Back up** saves a copy of the database. **Export PGN** writes every game to one file (see [your data](#your-data-backups-and-updates)).
 
 ### Game review
+- The header shows your accuracy and your opponent's. Under it, chips count your moves by label
+  (Book, Only move, Best, Good, Inaccuracy, Mistake, Blunder, Missed chance, Time trouble); click a
+  chip to jump to the next such move.
+- Next to the board, the coach card explains the current move: its label, the evaluation before and
+  after, the engine's line (**Show the better move** puts its first move on the board) and
+  **Next mistake** (`N`), which jumps to your next mistake or blunder. The move list sits below it.
+- **How the game went:** the eval graph across the full width, with the book moves and the endgame
+  shaded, and the mistakes and blunders of both sides as buttons underneath (yours solid, your
+  opponent's dashed).
 - Step through moves with the arrow keys and click the eval graph to jump to any moment.
 - Each of your moves is labelled by how much it changed your winning chances:
 
   | Label | Winning chances lost |
   |---|---|
+  | Book | not graded: the move follows known opening theory |
   | Best | the engine's move, or within 1% of it |
   | Good | less than 5% |
   | Inaccuracy | 5 to 10% |
   | Mistake | 10 to 15% |
   | Blunder | 15% or more |
 
+- **Only move:** you found the engine's move when every other move was at least 15% worse.
+- **Missed chance:** your opponent had just made a mistake or blunder, and your reply gave the advantage back.
 - **Accuracy** (0 to 100) is computed per side from those win-chance changes, similar to the scores on popular chess sites.
-- **Critical moments** are marked on the graph. A clock icon means the move was played under time pressure.
+- **Critical moments** are marked on the graph and listed under it. A clock icon means the move was played under time pressure.
 - **Re-run analysis** any time, for example after raising `depth` in the config. Chezz always shows the latest run.
 
 **AI explanations (optional):** the built-in explanations are generated from engine data. For
@@ -280,9 +293,18 @@ reply files. A game counts as explained once its summary is imported, so the nex
 includes games you haven't done yet.
 
 ### Insights
-Your weakness profile across all analysed games, or a filtered subset. It shows errors by game phase,
-tactic type, opening and time pressure, each with a direct link to practise it. This profile drives
-the daily plan and the lesson recommendations.
+Your weakness profile across all analysed games, or a filtered subset (colour, time control, games
+from a date). One sentence sums up your accuracy and error rate, then **What costs you the most**
+ranks your weaknesses: tactics by how often they cost you a game (the bar is split into allowed and
+missed), game phases by the errors above your usual rate, and openings where you score under 40%.
+Each row has one practice button and the matching lesson. Below are the details by tactic, game
+phase, time pressure and opening. This profile drives the daily plan and the lesson recommendations.
+
+### Board look
+The board button at the bottom of the sidebar (or **Board look** in `Ctrl` + `K`) changes the board
+colours (Slate, the default, follows the light/dark theme; Brown, Green, Blue, Grey) and the piece set
+(Classic, the default, plus Merida, Chessnut, Fantasy, Spatial and MPChess). The choice is saved on
+this computer and applies to every board in the app.
 
 ### Puzzles
 - Modes: **Mixed**, **Today's plan** (your weak themes), **My mistakes** (puzzles from your own games), **Review** (failed puzzles that are due again). You can also filter by a single theme.
@@ -326,7 +348,7 @@ Press `?` anywhere in the app to see this list.
 | `S` | Star the game |
 | `Z` | Undo a puzzle move |
 | `H` | Puzzle hint |
-| `N` | Next puzzle |
+| `N` | Next puzzle; in a game review, your next mistake |
 | `/` | Search the library |
 | `I` | Import PGN (library) |
 
@@ -340,8 +362,9 @@ Press `?` anywhere in the app to see this list.
 |---|---|---|
 | `username` | `""` | Your username, or a list of names. Decides which side is "you". |
 | `[engine] path` | `""` | Stockfish binary. Empty = auto-detect (PATH, `./engine/`, `/usr/games`, winget). |
-| `[engine] threads` | `2` | CPU threads for analysis. More = faster reviews. |
-| `[engine] hash` | `256` | Engine memory in MB. |
+| `[engine] threads` | `1` | CPU threads per analysis engine. Keep 1: several one-thread engines analyse faster than fewer multi-thread ones. |
+| `[engine] workers` | `0` | Games analysed at the same time, one engine each. `0` = auto: cores ÷ `threads`, at most 4. |
+| `[engine] hash` | `256` | Engine memory in MB, per engine (so `workers` × `hash` in total). |
 | `[engine] depth` | `16` | Search depth per move. 14 is quick; 18–20 is stronger and slower. |
 | `[engine] movetime_ms` | `0` | If above 0, think a fixed time per move instead of using `depth`. |
 | `[app] port` | `8765` | Local port for the app. Change it if another program uses 8765. |
@@ -367,7 +390,7 @@ Everything lives in the `data/` folder:
 |---|---|
 | `data/chezz.db` | Your games, analyses, puzzles, progress, repertoire (SQLite) |
 | `data/lichess_puzzles.db` | Imported Lichess puzzles (optional) |
-| `data/backups/` | Copies made by **Library → Back up** |
+| `data/backups/` | Copies made by **Library → Back up**, and an automatic copy before an update changes the database |
 | `data/exports/` | PGN exports and AI-explanation batches |
 | `data/webview/` | Window settings (theme, play preferences) |
 
@@ -399,26 +422,38 @@ Everything lives in the `data/` folder:
 **Stack:** Python (FastAPI, uvicorn, SQLite in WAL mode, python-chess) with Stockfish over UCI. The
 interface is TypeScript, built with Vite: chessground for the board, chess.js for move logic, uPlot for charts. pywebview provides the desktop window.
 
-```bash
-# one-time: add the test tools (pytest, httpx) to the app's environment
-.venv/bin/python -m pip install -e ".[dev]"   # Windows: .venv\Scripts\python -m pip ...
+Development uses [uv](https://docs.astral.sh/uv/); `uv.lock` pins every Python package. (Without uv:
+`.venv/bin/python -m pip install -e ".[dev]"` still works, unpinned.)
 
-# run the tests (engine tests are skipped when Stockfish isn't installed)
-.venv/bin/python -m pytest              # Windows: .venv\Scripts\python -m pytest
+```bash
+uv sync                                 # one-time: the app plus pytest, httpx2 and ruff
+uv run ruff check chezz tests scripts   # lint
+uv run pytest                           # tests (engine tests are skipped when Stockfish isn't installed)
+cd web && npm ci && npm test            # interface tests (vitest) and npm run typecheck
+
+# time analysis settings on your machine (writes a table for docs/STATUS.md)
+uv run python scripts/bench_analysis.py
 
 # live-reloading UI: start the API, then the Vite dev server
 .venv/bin/python -m chezz --server-only
 cd web && npm run dev                   # open the URL Vite prints
 
 # build a release zip (includes the built UI) into dist/
-.venv/bin/python scripts/package.py
+uv run python scripts/package.py
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint and tests on Linux and Windows for Python 3.11 and 3.13, plus the
+interface type check, tests and build. Pushing a tag like `v0.3.0` (matching `pyproject.toml`) builds the
+zip and attaches it to a GitHub release (`release.yml`).
+
+**Database changes:** append a function to `MIGRATIONS` in `chezz/db.py`; never edit a released one.
+`PRAGMA user_version` records how many have run, and the database is backed up before new ones apply.
 
 **Project layout**
 
 ```
 chezz/            Python backend
-  api*.py           HTTP routes            analysis.py   background engine worker
+  api*.py           HTTP routes            analysis.py   engine worker pool
   review.py         classification math    tactics.py    tactic tagging heuristics
   weakness.py       weakness profile       puzzles.py    puzzles, rating, spaced repetition
   openings.py       repertoire + drills    lessons.py    lesson loading and progress
@@ -427,6 +462,7 @@ web/src/          TypeScript interface (one file per page)
 content/          lessons (JSON), endgame positions, ECO opening table
 samples/          sample games used by tests and "Try sample games"
 tests/            pytest suite
+scripts/          release zip, analysis benchmark
 assets/           logo and app icons
 ```
 
@@ -454,7 +490,9 @@ Chezz stands on the shoulders of these free projects (full list in [DEPENDENCIES
   [lichess chess-openings](https://github.com/lichess-org/chess-openings): puzzles and the ECO opening table (CC0)
 - [FastAPI](https://fastapi.tiangolo.com/), [uvicorn](https://www.uvicorn.org/), [pywebview](https://pywebview.flowrl.com/), [Vite](https://vitejs.dev/)
 - Fonts: [Hanken Grotesk](https://fonts.google.com/specimen/Hanken+Grotesk) and [Fraunces](https://fonts.google.com/specimen/Fraunces) (OFL)
-- Piece set: *cburnett*, as bundled with chessground
+- Piece sets: *cburnett* (default, bundled with chessground) and *merida*, *chessnut*, *fantasy*, *spatial*,
+  *mpchess* from [lichess](https://github.com/lichess-org/lila) (authors and licenses in
+  [web/public/pieces/LICENSES.md](web/public/pieces/LICENSES.md))
 
 Learning more:
 - [Lichess practice](https://lichess.org/practice) and [Lichess study](https://lichess.org/study) for free interactive lessons

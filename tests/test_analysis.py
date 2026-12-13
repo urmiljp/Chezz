@@ -1,4 +1,5 @@
 """Worker + API flow against a real Stockfish (skipped if none is installed)."""
+import sqlite3
 import time
 
 import pytest
@@ -74,7 +75,7 @@ def test_analyse_game_end_to_end(engine_client):
     # LLM round trip keyed by (fen, move).
     batch = c.post(f"/api/games/{gid}/llm-batch", params={"scope": "key"}).json()
     assert batch["count"] >= 1 and batch["path"].endswith(f"game-{gid}-key-moments.md")
-    key_line = next(line for line in batch["text"].splitlines() if line.startswith("### KEY") and "<fen>" not in line)
+    key_line = next(line for line in batch["text"].splitlines() if line.startswith("### KEY") and line.endswith("|g8f6"))
     reply = f"### SUMMARY {gid}\nBlack fell for a quick mate.\n\n{key_line}\nThis knight move ignores the threat on f7.\n"
     assert c.post("/api/explanations/import", json={"text": reply}).json() == {"imported": 1, "summaries": 1}
     r3 = c.get(f"/api/games/{gid}/review").json()
@@ -132,10 +133,21 @@ def test_queue_all_and_engine_reuse(engine_client):
     engines = set()
     while time.time() < deadline:
         s = c.get("/api/analysis/status").json()
-        if worker._engine is not None:
-            engines.add(id(worker._engine))
+        engines.update(id(e) for e in worker._engines if e is not None)
         if s["queued"] == 0 and s["running"] is None:
             break
         time.sleep(0.2)
     assert s["unanalyzed"] == 0
-    assert len(engines) == 1  # one engine process reused across all games
+    assert len(engines) <= worker.workers  # each worker thread starts one engine and reuses it
+    con = sqlite3.connect(worker.cfg.db_path)
+    runs = con.execute("SELECT game_id, count(*), sum(status = 'done') FROM analysis_runs GROUP BY game_id").fetchall()
+    con.close()
+    assert len(runs) == 14 and all(n == 1 and done == 1 for _, n, done in runs)  # no game analysed twice
+
+
+def test_worker_count(tmp_path):
+    from chezz.analysis import resolve_workers
+
+    assert resolve_workers(Config(workers=3)) == 3
+    assert 1 <= resolve_workers(Config(threads=2)) <= 4
+    assert resolve_workers(Config(threads=64)) == 1

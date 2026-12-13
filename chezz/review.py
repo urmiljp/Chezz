@@ -9,10 +9,11 @@ from statistics import pstdev
 
 import chess
 
-CLASSES = ("best", "good", "inaccuracy", "mistake", "blunder")
+CLASSES = ("book", "best", "good", "inaccuracy", "mistake", "blunder")
 # Minimum drop in the mover's win% (0-100) for each class.
 INACCURACY, MISTAKE, BLUNDER = 5.0, 10.0, 15.0
 BEST_TOLERANCE = 1.0  # a different move that loses less than this is still "best"
+ONLY_MOVE_GAP = 15.0  # best move is an "only move" when the second-best line is this much worse (win%)
 
 
 def win_percent(cp: int | None, mate: int | None) -> float:
@@ -25,6 +26,13 @@ def win_percent(cp: int | None, mate: int | None) -> float:
 
 def mover_view(win_white: float, color: str) -> float:
     return win_white if color == "white" else 100 - win_white
+
+
+def is_only_move(played: str | None, best: str | None, win_best: float, second_win: float | None, color: str) -> bool:
+    """The move played was the engine's best and the second-best line was much worse for the mover."""
+    if second_win is None or not played or played != best:
+        return False
+    return mover_view(win_best, color) - mover_view(second_win, color) >= ONLY_MOVE_GAP
 
 
 def classify(win_before: float, win_after: float, color: str, played: str, best: str | None) -> tuple[str, float]:
@@ -72,7 +80,7 @@ def game_accuracy(wins: list[float], start_white: bool = True) -> dict[str, floa
         if not accs:
             out[color] = None
             continue
-        weighted = sum(a * w for a, w in zip(accs, ws)) / sum(ws)
+        weighted = sum(a * w for a, w in zip(accs, ws, strict=False)) / sum(ws)
         harmonic = len(accs) / sum(1 / max(a, 1.0) for a in accs)
         out[color] = round((weighted + harmonic) / 2, 1)
     return out
@@ -173,7 +181,9 @@ def explain(m: dict) -> str:
     poss, had, loses = ("your", "You had", "you lose") if you else (f"{side}'s", f"{side} had", f"{side} loses")
     parts = []
 
-    if cls == "best":
+    if cls == "book":
+        parts.append(f"{m['san']} is a book move: it follows known opening theory.")
+    elif cls == "best":
         parts.append(f"{m['san']} is the best move." if best in (None, m["san"]) else f"{m['san']} is as good as the engine's {best}.")
     elif cls == "good":
         parts.append(f"{m['san']} is a good move." + (f" {best} was slightly more precise." if best else ""))
@@ -190,6 +200,11 @@ def explain(m: dict) -> str:
             parts.append(f"The strongest reply is {refute}.")
         if best and not (mate_before > 0 and mate_after <= 0):
             parts.append(f"Better was {best}, keeping {poss} winning chances around {before}%.")
+    if m.get("only_move"):
+        parts.append("It was the only move: every other move was much worse.")
+    elif m.get("missed_chance"):
+        parts.append("Your opponent had just made a mistake, and this move let them off the hook."
+                     if you else "This let the opponent off the hook after their mistake.")
     if m.get("time_trouble") and m.get("clock_before") is not None and cls in ("inaccuracy", "mistake", "blunder"):
         parts.append(f"Played with only {fmt_clock(m['clock_before'])} left on the clock.")
     return " ".join(parts)

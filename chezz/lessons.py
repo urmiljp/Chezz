@@ -30,8 +30,15 @@ def _expand_line(line: dict, side: str) -> dict:
     return {
         "fen": chess.STARTING_FEN, "setup": moves[0] if black else None, "solution": moves[black:],
         "accept": [], "prompt": line["name"], "explain": line.get("explain", ""), "orientation": side,
-        "san": [n.san() for n in nodes], "notes": [n.comment.strip() or None for n in nodes],
+        "san": [n.san() for n in nodes], "notes": [_comment(n) or None for n in nodes],
     }
+
+
+def _comment(node: chess.pgn.GameNode) -> str:
+    """A move's PGN comment: python-chess 2.x keeps a list (`comments`), 1.x one string (`comment`)."""
+    comments = getattr(node, "comments", None)
+    text = " ".join(comments) if isinstance(comments, list) else getattr(node, "comment", "")
+    return text.strip()
 
 
 def _prepare(lesson: dict) -> dict:
@@ -53,11 +60,11 @@ def _prepare(lesson: dict) -> dict:
 @lru_cache(maxsize=1)
 def load_all() -> tuple[dict, ...]:
     lessons = [_prepare(json.loads(p.read_text(encoding="utf-8"))) for p in LESSON_DIR.glob("*.json")]
-    return tuple(sorted(lessons, key=lambda l: l["order"]))
+    return tuple(sorted(lessons, key=lambda les: les["order"]))
 
 
 def get(lesson_id: str) -> dict | None:
-    return next((l for l in load_all() if l["id"] == lesson_id), None)
+    return next((les for les in load_all() if les["id"] == lesson_id), None)
 
 
 def _progress(con: sqlite3.Connection) -> dict[str, dict]:
@@ -69,12 +76,12 @@ def listing(con: sqlite3.Connection, weaknesses: list[dict]) -> list[dict]:
     prog = _progress(con)
     rank = {w["key"]: i for i, w in enumerate(weaknesses)}
     out = []
-    for l in load_all():
-        p = prog.get(l["id"], {})
-        hits = [w for w in weaknesses if w["key"] in l.get("weakness", [])]
+    for les in load_all():
+        p = prog.get(les["id"], {})
+        hits = [w for w in weaknesses if w["key"] in les.get("weakness", [])]
         out.append({
-            "id": l["id"], "title": l["title"], "category": l["category"], "summary": l["summary"],
-            "themes": l["drill"]["themes"], "examples": len(l["examples"]),
+            "id": les["id"], "title": les["title"], "category": les["category"], "summary": les["summary"],
+            "themes": les["drill"]["themes"], "examples": len(les["examples"]),
             "completed": bool(p.get("completed_at")), "started": bool(p),
             "drill_correct": p.get("drill_correct"), "drill_total": p.get("drill_total"),
             "reason": f"{hits[0]['label']}: {hits[0]['detail']}" if hits else None,
@@ -82,21 +89,21 @@ def listing(con: sqlite3.Connection, weaknesses: list[dict]) -> list[dict]:
         })
     # One lesson per weakness (the first unfinished one), for the top three weaknesses that have a lesson.
     todo, used = [], set()
-    for l in sorted((l for l in out if not l["completed"] and l["_rank"] < 99), key=lambda l: l["_rank"]):
-        if l["_rank"] not in used and len(todo) < 3:
-            todo.append(l)
-            used.add(l["_rank"])
+    for les in sorted((les for les in out if not les["completed"] and les["_rank"] < 99), key=lambda les: les["_rank"]):
+        if les["_rank"] not in used and len(todo) < 3:
+            todo.append(les)
+            used.add(les["_rank"])
     if not todo:
-        todo = [l for l in out if not l["completed"]][:1]
-    for l in out:
-        l["recommended"] = l in todo
-        del l["_rank"]
+        todo = [les for les in out if not les["completed"]][:1]
+    for les in out:
+        les["recommended"] = les in todo
+        del les["_rank"]
     return out
 
 
 def recommended(con: sqlite3.Connection, weaknesses: list[dict]) -> dict | None:
-    items = [l for l in listing(con, weaknesses) if l["recommended"]]
-    items.sort(key=lambda l: (l["reason"] is None,))
+    items = [les for les in listing(con, weaknesses) if les["recommended"]]
+    items.sort(key=lambda les: (les["reason"] is None,))
     return items[0] if items else None
 
 

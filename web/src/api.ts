@@ -28,7 +28,7 @@ export interface GameSummary {
 }
 
 export type RunStatus = 'queued' | 'running' | 'done' | 'error';
-export type Classification = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type Classification = 'book' | 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 export type ClassCounts = Record<Classification, number>;
 
 export interface AnalysisRun {
@@ -45,6 +45,8 @@ export interface AnalysisRun {
   finished_at: string | null;
   counts?: Record<Color, ClassCounts>;
   time_trouble?: Record<Color, number>;
+  only_moves?: Record<Color, number>;
+  missed_chances?: Record<Color, number>;
 }
 
 export interface LineMove {
@@ -79,6 +81,10 @@ export interface MoveReview {
   explanation_source: 'template' | 'llm';
   phase: string | null;
   tags: MoveTag[];
+  /** The engine's move, and every other move was at least 15% worse. */
+  only_move: boolean;
+  /** The opponent's previous move was a mistake or blunder and this move gave it back. */
+  missed_chance: boolean;
 }
 
 export interface Review {

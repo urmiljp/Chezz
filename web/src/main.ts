@@ -5,6 +5,7 @@ import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './board.css';
 import './style.css';
 
+import { initBoardLook, openBoardLook } from './boardlook';
 import { renderGame } from './game';
 import { renderInsights } from './insights';
 import { renderLesson, renderLessons } from './lessons';
@@ -39,6 +40,8 @@ const NAV = [
 const MARK = '<svg viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="currentColor" opacity="0.16"/><rect x="5" y="5" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="10.8" y="5" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="16.6" y="5" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="22.4" y="5" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="5" y="10.8" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="10.8" y="10.8" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="16.6" y="10.8" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="22.4" y="10.8" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="5" y="16.6" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="10.8" y="16.6" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="16.6" y="16.6" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="22.4" y="16.6" width="4.6" height="4.6" rx="1" fill="currentColor" opacity=".22"/><rect x="5" y="22.4" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="10.8" y="22.4" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="16.6" y="22.4" width="4.6" height="4.6" rx="1" fill="currentColor"/><rect x="22.4" y="22.4" width="4.6" height="4.6" rx="1" fill="currentColor"/></svg>';
 const brandMark = () => h('span', { class: 'brand-mark', html: MARK });
 
+initBoardLook();
+
 const main = h('main', { class: 'main' });
 const loadbar = h('div', { id: 'loadbar' });
 const counts: Record<string, HTMLElement> = {};
@@ -51,13 +54,14 @@ const nav = h(
   ),
 );
 const themeBtn = h('button', { class: 'nav-foot-btn', onClick: toggleTheme });
+const lookBtn = h('button', { class: 'nav-foot-btn icon-only', title: 'Board look', 'aria-label': 'Board look', onClick: openBoardLook }, icon('board'));
 const exitBtn = h('button', { class: 'nav-foot-btn icon-only', title: 'Exit Chezz', onClick: confirmExit }, icon('power'));
 const searchBtn = h('button', { class: 'search-btn', onClick: () => palette() }, icon('search'), h('span', {}, 'Search'), h('kbd', {}, 'Ctrl K'));
 
 document.getElementById('app')!.append(
   loadbar,
   h('div', { class: 'shell' },
-    h('aside', { class: 'sidebar' }, h('div', { class: 'brand' }, brandMark(), 'Chezz'), searchBtn, nav, h('div', { class: 'sidebar-foot' }, themeBtn, exitBtn)),
+    h('aside', { class: 'sidebar' }, h('div', { class: 'brand' }, brandMark(), 'Chezz'), searchBtn, nav, h('div', { class: 'sidebar-foot' }, themeBtn, lookBtn, exitBtn)),
     main),
 );
 
@@ -99,6 +103,7 @@ function palette() {
     { label: 'Back up library', icon: 'database', group: 'Actions', run: () => void api.backup().then((r) => toast(`Backed up to ${r.path}`), (e) => toast(e.message, { error: true })) },
     { label: 'Play against Stockfish', icon: 'board', group: 'Actions', run: go('#/play') },
     { label: document.documentElement.dataset.theme === 'dark' ? 'Light theme' : 'Dark theme', icon: 'moon', group: 'Actions', run: toggleTheme },
+    { label: 'Board look: colours and pieces', icon: 'board', group: 'Actions', run: openBoardLook },
     { label: 'Keyboard shortcuts', icon: 'keyboard', group: 'Actions', run: shortcuts },
   ];
   openPalette(cmds);
@@ -114,7 +119,7 @@ function shortcuts() {
     ['S', 'Star the game'],
     ['Z', 'Undo a puzzle move'],
     ['H', 'Puzzle hint'],
-    ['N', 'Next puzzle'],
+    ['N', 'Next puzzle / next mistake in a game review'],
     ['/', 'Search the library'],
     ['I', 'Import PGN (library)'],
     ['?', 'Show this list'],

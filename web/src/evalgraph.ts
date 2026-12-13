@@ -2,10 +2,12 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 
 import type { Classification } from './api';
+import type { PhaseBands } from './reviewmath';
 
 const MARKED = ['inaccuracy', 'mistake', 'blunder'] as const;
 /** For DOM styles; the canvas reads the resolved values at draw time so theme switches apply. */
 export const CLASS_COLORS: Record<Classification, string> = {
+  book: 'var(--c-book)',
   best: 'var(--c-best)',
   good: 'var(--c-good)',
   inaccuracy: 'var(--c-inaccuracy)',
@@ -25,11 +27,12 @@ export function evalGraph(
   wins: number[],
   marks: { ply: number; cls: Classification }[],
   onPick: (ply: number) => void,
+  bands?: PhaseBands,
 ): EvalGraph {
   const xs = wins.map((_, i) => i);
   const markSeries = MARKED.map((cls) => xs.map((i) => (marks.some((m) => m.ply === i && m.cls === cls) ? wins[i] : null)));
   let current = 0;
-  const height = 96;
+  const height = bands ? 150 : 96;
 
   const u = new uPlot(
     {
@@ -57,6 +60,16 @@ export function evalGraph(
             const { left, width, top, height: h } = u.bbox;
             const mid = u.valToPos(50, 'y', true);
             ctx.save();
+            // Shade the book moves and the endgame so the phase labels under the graph line up.
+            const shade = (from: number, to: number) => {
+              const x0 = u.valToPos(from, 'x', true);
+              const x1 = u.valToPos(to, 'x', true);
+              ctx.fillStyle = 'rgba(128,128,128,0.16)';
+              ctx.fillRect(x0, top, x1 - x0, h);
+            };
+            const last = wins.length - 1;
+            if (bands && bands.bookEnd > 0) shade(0, Math.min(bands.bookEnd, last));
+            if (bands && bands.endgame != null) shade(Math.max(bands.endgame - 1, 0), last);
             ctx.strokeStyle = 'rgba(128,128,128,0.45)';
             ctx.lineWidth = 1;
             ctx.beginPath();

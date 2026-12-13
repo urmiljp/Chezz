@@ -1,4 +1,5 @@
 """Play against Stockfish (full games and endgame positions). One interactive engine, reused and locked."""
+import contextlib
 import json
 import sqlite3
 import threading
@@ -61,10 +62,8 @@ class PlayEngine:
     def close(self) -> None:
         with self._lock:
             if self._engine is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._engine.quit()
-                except Exception:
-                    pass
                 self._engine = None
 
 

@@ -7,18 +7,30 @@ import { api, type Classification, type Color, type GameDetail, type LineMove, t
 import { CLASS_COLORS, evalGraph, type EvalGraph } from './evalgraph';
 import type { View } from './main';
 import { destroyBoard, watchSize } from './playboard';
+import { chipCounts, isError, matchesChip, nextMistake, nextMove, phaseBands, type ChipKind } from './reviewmath';
 import { debounce, fill, fmtClock, h, icon, modal, resultBadge, toast } from './ui';
 
-const CLASSES: Classification[] = ['best', 'good', 'inaccuracy', 'mistake', 'blunder'];
-const GLYPH: Record<Classification, string> = { best: '', good: '', inaccuracy: '?!', mistake: '?', blunder: '??' };
+const GLYPH: Record<Classification, string> = { book: '', best: '', good: '', inaccuracy: '?!', mistake: '?', blunder: '??' };
 const LABEL: Record<Classification, string> = {
+  book: 'Book',
   best: 'Best',
   good: 'Good',
   inaccuracy: 'Inaccuracy',
   mistake: 'Mistake',
   blunder: 'Blunder',
 };
-const isError = (c: Classification) => c === 'inaccuracy' || c === 'mistake' || c === 'blunder';
+const CHIPS: { kind: ChipKind; label: string; dot?: string }[] = [
+  { kind: 'book', label: 'Book' },
+  { kind: 'only_move', label: 'Only move' },
+  { kind: 'best', label: 'Best', dot: CLASS_COLORS.best },
+  { kind: 'good', label: 'Good', dot: CLASS_COLORS.good },
+  { kind: 'inaccuracy', label: 'Inaccuracy', dot: CLASS_COLORS.inaccuracy },
+  { kind: 'mistake', label: 'Mistake', dot: CLASS_COLORS.mistake },
+  { kind: 'blunder', label: 'Blunder', dot: CLASS_COLORS.blunder },
+  { kind: 'missed_chance', label: 'Missed chance' },
+  { kind: 'time_trouble', label: 'Time trouble' },
+];
+const LINE_SHOWN = 4; // engine line moves shown before "Show all"
 const keys = (uci: string) => [uci.slice(0, 2), uci.slice(2, 4)] as Key[];
 
 export async function renderGame(root: HTMLElement, id: number, startPly?: number): Promise<View> {
@@ -72,10 +84,11 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
     g.moves.forEach((m, i) => {
       const r = analysed() ? review.moves[i] : null;
       const cell = cells[i];
-      cell.className = `move${r && isError(r.classification) ? ` cls-${r.classification}` : ''}`;
+      cell.className = `move${r && (isError(r.classification) || r.classification === 'book') ? ` cls-${r.classification}` : ''}${r?.only_move ? ' only' : ''}`;
+      cell.title = r ? `${LABEL[r.classification]}${r.only_move ? ', only move' : ''}${r.missed_chance ? ', missed chance' : ''}` : '';
       fill(
         cell,
-        h('span', {}, m.san, r ? h('span', { class: 'glyph' }, GLYPH[r.classification]) : null),
+        h('span', {}, m.san, r ? h('span', { class: 'glyph' }, r.only_move ? '!' : GLYPH[r.classification]) : null),
         h(
           'span',
           { class: 'move-clock' },
@@ -125,7 +138,9 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
   }
 
   function go(target: number) {
-    ply = Math.max(0, Math.min(g.moves.length, target));
+    const next = Math.max(0, Math.min(g.moves.length, target));
+    if (next !== ply) lineOpen = false;
+    ply = next;
     preview = null;
     const m = g.moves[ply - 1];
     const fen = m ? m.fen : g.start_fen;
@@ -167,27 +182,40 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
     paintEvalBar();
   }
 
-  // ---------- current move card ----------
-  const moveCard = h('section', { class: 'card move-card' });
+  // ---------- coach card: the current move, first thing on the right ----------
+  const moveCard = h('section', { class: 'card move-card', 'aria-live': 'polite' });
+  let lineOpen = false;
+
+  /** Your next mistake or blunder (any side's when you didn't play this game), from the current move. */
+  function goNextMistake() {
+    const target = nextMistake(review.moves, ply, g.user_color);
+    if (target != null) go(target);
+    else toast(g.user_color ? 'No mistakes or blunders of yours in this game.' : 'No mistakes or blunders in this game.');
+  }
 
   function paintMoveCard() {
     moveCard.hidden = !analysed();
     if (!analysed()) return;
     if (ply === 0) {
-      fill(moveCard, h('p', { class: 'muted' }, 'Start position. Step through the game with ← and →, or click the graph.'));
+      fill(moveCard,
+        h('p', { class: 'muted' }, 'Start position. Step through the game with ← and →, or click the graph below.'),
+        h('div', { class: 'mc-actions' }, h('button', { class: 'btn primary', onClick: goNextMistake }, 'Go to the first mistake')));
       return;
     }
     const m = review.moves[ply - 1];
-    const better = m.best_uci && m.best_uci !== m.uci && m.classification !== 'best';
+    const better = !!m.best_uci && m.best_uci !== m.uci && m.classification !== 'best' && m.classification !== 'book';
+    const line = lineOpen ? m.best_line : m.best_line.slice(0, LINE_SHOWN);
     fill(
       moveCard,
       h(
         'div',
         { class: 'mc-head' },
         h('span', { class: `cls-badge cls-${m.classification}` }, LABEL[m.classification]),
-        h('strong', {}, `${moveLabel(ply - 1)} ${m.san}${GLYPH[m.classification]}`),
+        m.only_move ? h('span', { class: 'cls-badge cls-only', title: 'Every other move was at least 15% worse' }, 'Only move') : null,
+        m.missed_chance ? h('span', { class: 'cls-badge cls-missed', title: 'Your opponent had just made a mistake, and this move gave it back' }, 'Missed chance') : null,
+        h('strong', { class: 'mc-move' }, `${moveLabel(ply - 1)} ${m.san}${m.only_move ? '!' : GLYPH[m.classification]}`),
         h('span', { class: 'spacer' }),
-        h('span', { class: 'eval-chip', title: "Evaluation after the move (White's view)" }, m.eval_after),
+        h('span', { class: 'eval-chip', title: "Evaluation before and after the move (White's view)" }, `${m.eval_before} to ${m.eval_after}`),
       ),
       h('p', { class: 'explanation' }, m.explanation, m.explanation_source === 'llm' ? h('span', { class: 'src-tag' }, 'coach') : null),
       m.tags.length
@@ -199,23 +227,34 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
         ? h(
             'div',
             { class: 'best-line' },
-            h('span', { class: 'muted small' }, `Best was ${m.best_san} (${m.eval_before}):`),
-            m.best_line.map((lm) =>
+            h('span', { class: 'muted small' }, `Engine line after ${m.best_san} (${m.eval_before}):`),
+            line.map((lm) =>
               h('button', { class: `line-move${preview === lm ? ' on' : ''}`, title: 'Show on board', onClick: () => showPreview(lm) }, lm.san),
             ),
+            m.best_line.length > LINE_SHOWN
+              ? h('button', { class: 'line-move more', onClick: () => { lineOpen = !lineOpen; paintMoveCard(); } }, lineOpen ? 'Show less' : 'Show all')
+              : null,
           )
         : null,
-      preview ? h('div', { class: 'muted small' }, 'Previewing engine line · press ← or → to return to the game') : null,
+      preview ? h('div', { class: 'muted small' }, 'Showing the engine line. Press ← or → to return to the game.') : null,
       m.time_spent != null
         ? h(
             'div',
             { class: `muted small${m.time_trouble ? ' tt-text' : ''}` },
             m.time_trouble ? icon('clock') : null,
             `Spent ${fmtClock(m.time_spent)}`,
-            m.clock != null ? ` · ${fmtClock(m.clock)} left` : '',
-            m.time_trouble ? ' · time trouble' : '',
+            m.clock != null ? `, ${fmtClock(m.clock)} left` : '',
+            m.time_trouble ? ', in time trouble' : '',
           )
         : null,
+      h(
+        'div',
+        { class: 'mc-actions' },
+        better && m.best_line[0]
+          ? h('button', { class: 'btn primary', onClick: () => showPreview(m.best_line[0]) }, 'Show the better move')
+          : null,
+        h('button', { class: `btn ${better ? 'ghost' : 'primary'}`, title: 'Next mistake (n)', onClick: goNextMistake }, 'Next mistake'),
+      ),
     );
   }
 
@@ -272,6 +311,16 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
     );
   }
 
+  // ---------- accuracy (header), summary chips, timeline ----------
+  const accHead = h('div', { class: 'acc-head' });
+  const chipsEl = h('div', { class: 'review-chips' });
+  const graphEl = h('div', { class: 'graph', title: 'Click to jump to a move' });
+  const phaseLabels = h('div', { class: 'phase-labels', 'aria-hidden': 'true' });
+  const criticalRow = h('div', { class: 'critical-row' });
+  const timelineCard = h('section', { class: 'card timeline-card', 'aria-label': 'How the game went' },
+    h('div', { class: 'timeline-head' }, h('h3', {}, 'How the game went'), h('span', { class: 'muted small' }, 'Click the graph or a moment to jump there')),
+    graphEl, phaseLabels, criticalRow);
+
   function paintAnalysis() {
     graph?.destroy();
     graph = undefined;
@@ -279,6 +328,11 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
     paintCoach();
     const run = review.run;
     const busy = review.pending && review.pending.status !== 'error';
+    const ready = !!run && analysed();
+    timelineCard.hidden = !ready;
+    chipsEl.hidden = !ready;
+    accHead.hidden = !ready;
+    analysisCard.hidden = ready && !review.pending;
 
     if (!run || !analysed()) {
       if (busy) return fill(analysisBody);
@@ -300,71 +354,66 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
       );
       return;
     }
+    fill(analysisBody);
 
-    const acc = (color: Color) =>
-      h(
-        'div',
-        { class: `acc${g.user_color === color ? ' me' : ''}` },
-        h('div', { class: 'acc-num' }, (color === 'white' ? run.white_accuracy : run.black_accuracy)?.toFixed(1) ?? '–'),
-        h('div', { class: 'muted small' }, h('span', { class: `piece-dot ${color}` }), color === 'white' ? g.white : g.black),
-      );
+    // Header: your accuracy first, then the opponent's (White, Black when you didn't play).
+    const sides: Color[] = g.user_color ? [g.user_color, g.user_color === 'white' ? 'black' : 'white'] : ['white', 'black'];
+    const accOf = (c: Color) => (c === 'white' ? run.white_accuracy : run.black_accuracy);
+    const nameOf = (c: Color) => (c === 'white' ? g.white : g.black);
+    fill(accHead, sides.map((c, i) =>
+      h('div', { class: `acc-item${g.user_color === c ? ' me' : ''}`, title: `${nameOf(c)}: accuracy ${accOf(c)?.toFixed(1) ?? 'unknown'}` },
+        h('span', { class: 'acc-num' }, accOf(c)?.toFixed(1) ?? '–'),
+        h('span', { class: 'muted small' }, g.user_color ? (i === 0 ? 'your accuracy' : 'opponent') : nameOf(c)))));
 
-    const errorsInTrouble = (c: Color) => review.moves.filter((m) => m.color === c && m.time_trouble && isError(m.classification)).length;
-    const counts = h(
-      'table',
-      { class: 'counts' },
-      h('tr', {}, h('th', {}, ''), h('th', {}, 'White'), h('th', {}, 'Black')),
-      CLASSES.map((c) =>
-        h(
-          'tr',
-          {},
-          h('td', {}, h('span', { class: 'cls-dot', style: `background:${CLASS_COLORS[c]}` }), LABEL[c]),
-          h('td', {}, String(run.counts?.white[c] ?? 0)),
-          h('td', {}, String(run.counts?.black[c] ?? 0)),
-        ),
-      ),
-      h(
-        'tr',
-        { title: 'Moves started with little time left (errors in brackets)' },
-        h('td', {}, h('span', { class: 'cls-dot tt-dot' }), 'Time trouble'),
-        (['white', 'black'] as Color[]).map((c) => {
-          const n = run.time_trouble?.[c] ?? 0;
-          return h('td', {}, n ? `${n} (${errorsInTrouble(c)})` : '0');
-        }),
-      ),
-    );
+    // Summary chips: your moves (both sides when you didn't play). Clicking one jumps to the next such move.
+    const chipRow = (c: Color, label: string) => {
+      const counts = chipCounts(review.moves, c);
+      return h('div', { class: 'chip-row' },
+        h('span', { class: 'chip-row-label' }, label),
+        CHIPS.filter((k) => counts[k.kind] > 0 || ['best', 'inaccuracy', 'mistake', 'blunder'].includes(k.kind)).map((k) =>
+          h('button', {
+            class: `sum-chip sum-${k.kind}`, disabled: !counts[k.kind],
+            title: counts[k.kind] ? `Jump to the next ${k.label.toLowerCase()} move` : `No ${k.label.toLowerCase()} moves`,
+            onClick: () => {
+              const target = nextMove(review.moves, ply, (m) => matchesChip(m, k.kind), c);
+              if (target != null) go(target);
+            },
+          },
+          k.dot ? h('span', { class: 'cls-dot', style: `background:${k.dot}` }) : null,
+          `${k.label} ${counts[k.kind]}`)));
+    };
+    fill(chipsEl, g.user_color ? chipRow(g.user_color, 'Your moves') : [chipRow('white', g.white), chipRow('black', g.black)]);
 
+    // Timeline: the eval graph with book / middlegame / endgame bands, then the critical moments as buttons.
+    const bands = phaseBands(review.moves);
+    const total = Math.max(1, review.positions.length - 1);
+    const pct = (p: number) => `${(100 * p) / total}%`;
+    // Each label spans its phase and is cut short when the phase is narrow, so neighbours never overlap.
+    const starts: [string, number][] = [];
+    if (bands.bookEnd) starts.push(['Book', 0], ['Opening', bands.bookEnd]);
+    else starts.push(['Opening', 0]);
+    if (bands.middlegame != null) starts.push(['Middlegame', Math.max(bands.middlegame - 1, bands.bookEnd)]);
+    if (bands.endgame != null) starts.push(['Endgame', bands.endgame - 1]);
+    fill(phaseLabels, starts.map(([label, at], i) => {
+      const end = i + 1 < starts.length ? starts[i + 1][1] : total;
+      return end > at ? h('span', { style: `left:${pct(at)};width:${pct(end - at)}`, title: label }, label) : null;
+    }));
     const critical = review.moves.filter((m) => m.classification === 'mistake' || m.classification === 'blunder');
-    const criticalList = h(
-      'div',
-      { class: 'critical' },
-      h('h3', {}, 'Critical moments'),
+    fill(criticalRow,
       critical.length
         ? critical.map((m) =>
-            h(
-              'button',
-              { class: `crit cls-${m.classification}`, onClick: () => go(m.ply) },
+            h('button', { class: `crit cls-${m.classification}${g.user_color && m.color !== g.user_color ? ' theirs' : ''}`, onClick: () => go(m.ply),
+              title: `${m.color === g.user_color ? 'Your' : `${m.color === 'white' ? 'White' : 'Black'}'s`} ${m.classification}, −${Math.round(m.win_drop)}%${m.time_trouble ? ', in time trouble' : ''}` },
               h('span', { class: `piece-dot ${m.color}` }),
-              h('span', { class: 'crit-move' }, `${moveLabel(m.ply - 1)} ${m.san}${GLYPH[m.classification]}`),
-              h('span', { class: 'muted small' }, `−${Math.round(m.win_drop)}%`),
-              m.time_trouble ? h('span', { class: 'tt', title: 'Time trouble' }, icon('clock')) : null,
-            ),
-          )
-        : h('p', { class: 'muted small' }, 'No mistakes or blunders in this game.'),
-    );
-
-    const graphEl = h('div', { class: 'graph', title: 'Click to jump to a move' });
-    fill(
-      analysisBody,
-      h('div', { class: 'acc-row' }, acc('white'), acc('black')),
-      graphEl,
-      h('div', { class: 'analysis-grid' }, counts, criticalList),
-    );
+              `${moveLabel(m.ply - 1)} ${m.san}${GLYPH[m.classification]}`,
+              m.time_trouble ? h('span', { class: 'tt' }, icon('clock')) : null))
+        : h('p', { class: 'muted small' }, 'No mistakes or blunders in this game.'));
     graph = evalGraph(
       graphEl,
       review.positions.map((p) => p.win),
       review.moves.filter((m) => isError(m.classification)).map((m) => ({ ply: m.ply, cls: m.classification })),
       go,
+      bands,
     );
     graph.setPly(ply);
   }
@@ -563,8 +612,10 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
       resultBadge(g),
       starBtn,
       h('div', { class: 'spacer' }),
+      accHead,
       h('button', { class: 'btn ghost', onClick: confirmDelete }, icon('trash'), 'Delete'),
     ),
+    chipsEl,
     h(
       'div',
       { class: 'game-grid' },
@@ -586,11 +637,20 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
       ),
       h(
         'div',
-        { class: 'side-col' },
+        { class: 'side-col review-side' },
         analysisCard,
         moveCard,
         movesCard,
-        coachCard,
+      ),
+    ),
+    timelineCard,
+    h(
+      'div',
+      { class: 'game-lower' },
+      coachCard,
+      h(
+        'div',
+        { class: 'stack' },
         h('section', { class: 'card' }, h('dl', { class: 'meta' }, metaRows.filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
         h('section', { class: 'card' }, h('h3', {}, 'Tags'), tagBox),
         h('section', { class: 'card' }, h('div', { class: 'row' }, h('h3', {}, 'Notes'), h('span', { class: 'spacer' }), saved), notes),
@@ -622,6 +682,7 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
         End: () => go(g.moves.length),
         f: flip,
         s: () => void toggleStar(),
+        n: () => analysed() && goNextMistake(),
       };
       const fn = actions[e.key];
       if (fn) {

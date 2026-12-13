@@ -4,11 +4,12 @@
   - 'allowed': motifs of the opponent's best reply (how the error gets punished), and
   - 'missed':  motifs of the engine's better move (what the player overlooked).
 """
+import itertools
 import sqlite3
 
 import chess
 
-VERSION = "2"  # bump when the heuristics change: finished runs are re-tagged at startup
+VERSION = "3"  # bump when the heuristics change: finished runs are re-tagged at startup
 TAGS = ("hanging_piece", "fork", "pin", "skewer", "back_rank", "discovered_attack", "missed_mate")
 LABELS = {
     "hanging_piece": "Hanging piece",
@@ -145,15 +146,31 @@ def _moves(ucis: str | None) -> list[chess.Move]:
     return [chess.Move.from_uci(u) for u in (ucis or "").split()]
 
 
+def book_plies(con: sqlite3.Connection, rows: list) -> set[int]:
+    """Plies played from the start position while every move so far is in the opening book."""
+    if not rows or chess.Board(rows[0]["fen"]).epd() != chess.Board().epd():
+        return set()
+    plies = set()
+    for before, after in itertools.pairwise(rows):
+        epd = chess.Board(before["fen"]).epd()
+        if not con.execute("SELECT 1 FROM book WHERE epd = ? AND move_uci = ?", (epd, after["move_uci"])).fetchone():
+            break
+        plies.add(after["ply"])
+    return plies
+
+
 def tag_run(con: sqlite3.Connection, run_id: int) -> None:
-    """Store phase for every move and tactic tags for every error move of a finished run."""
+    """Store phase for every move, label opening book moves 'book', and tag tactics on every error move."""
     rows = con.execute("SELECT * FROM move_evals WHERE run_id = ? ORDER BY ply", (run_id,)).fetchall()
     con.execute("DELETE FROM move_tags WHERE run_id = ?", (run_id,))
+    book = book_plies(con, rows)
+    con.executemany("UPDATE move_evals SET classification = 'book' WHERE run_id = ? AND ply = ?",
+                    [(run_id, p) for p in book])
     tags = []
-    for before, after in zip(rows, rows[1:]):
+    for before, after in itertools.pairwise(rows):
         board = chess.Board(before["fen"])
         con.execute("UPDATE move_evals SET phase = ? WHERE run_id = ? AND ply = ?", (phase(board), run_id, after["ply"]))
-        if after["classification"] not in ERRORS:
+        if after["ply"] in book or after["classification"] not in ERRORS:
             continue
         sign = 1 if after["color"] == "white" else -1
         if (before["mate"] or 0) * sign > 0 and (after["mate"] or 0) * sign <= 0:

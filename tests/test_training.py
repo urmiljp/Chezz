@@ -82,22 +82,22 @@ def test_endgame_practice_games_are_not_opening_deviations(client):
 
 
 def test_opening_lessons_lines():
-    ops = [l for l in lessons.load_all() if "side" in l]
-    assert len(ops) == 20 and len({l["id"] for l in ops}) == 20
-    assert {l["category"] for l in ops} == {"Openings for White", "Openings for Black"}
-    for l in ops:
-        assert l["body"] and 4 <= len(l["examples"]) <= 7
-        assert l["drill"] == {"themes": ["opening"], "count": len(l["examples"]), "mode": "lines"}
-        assert all(w.startswith("opening:") for w in l["weakness"])
-        for ex in l["examples"]:
-            assert ex["orientation"] == l["side"] and (ex["setup"] is not None) == (l["side"] == "black")
+    ops = [les for les in lessons.load_all() if "side" in les]
+    assert len(ops) == 20 and len({les["id"] for les in ops}) == 20
+    assert {les["category"] for les in ops} == {"Openings for White", "Openings for Black"}
+    for les in ops:
+        assert les["body"] and 4 <= len(les["examples"]) <= 7
+        assert les["drill"] == {"themes": ["opening"], "count": len(les["examples"]), "mode": "lines"}
+        assert all(w.startswith("opening:") for w in les["weakness"])
+        for ex in les["examples"]:
+            assert ex["orientation"] == les["side"] and (ex["setup"] is not None) == (les["side"] == "black")
             moves = ([ex["setup"]] if ex["setup"] else []) + ex["solution"]
             assert len(ex["san"]) == len(ex["notes"]) == len(moves) >= 6
-            assert len(ex["solution"]) % 2 == 1, (l["id"], ex["prompt"])  # ends on your move
+            assert len(ex["solution"]) % 2 == 1, (les["id"], ex["prompt"])  # ends on your move
             own = 1 if ex["setup"] else 0
-            assert ex["explain"] and all(ex["notes"][own::2]), (l["id"], ex["prompt"])  # every move of yours explained
+            assert ex["explain"] and all(ex["notes"][own::2]), (les["id"], ex["prompt"])  # every move of yours explained
             board = chess.Board()
-            for uci, san in zip(moves, ex["san"]):
+            for uci, san in zip(moves, ex["san"], strict=False):
                 assert board.san(chess.Move.from_uci(uci)) == san
                 board.push_uci(uci)
 
@@ -125,21 +125,21 @@ def test_lesson_lines_to_repertoire(client):
 def test_lessons_content_is_valid():
     all_lessons = lessons.load_all()
     assert len(all_lessons) == 32
-    cats = {l["category"] for l in all_lessons if "side" not in l}
+    cats = {les["category"] for les in all_lessons if "side" not in les}
     assert cats == {"Tactics", "Checkmates", "Opening principles", "Endgames"}
-    for l in all_lessons:
-        if "side" in l:
+    for les in all_lessons:
+        if "side" in les:
             continue  # opening lessons: test_opening_lessons_lines
-        assert l["body"] and 2 <= len(l["examples"]) <= 3
-        assert l["drill"]["count"] == 10 and set(l["drill"]["themes"]) <= set(puzzles.THEMES)
-        for ex in l["examples"]:
+        assert les["body"] and 2 <= len(les["examples"]) <= 3
+        assert les["drill"]["count"] == 10 and set(les["drill"]["themes"]) <= set(puzzles.THEMES)
+        for ex in les["examples"]:
             board = chess.Board(ex["fen"])
             assert board.is_valid()
             assert len(ex["solution"]) % 2 == 1  # ends on the solver's move
             assert len(ex["accept"]) == (len(ex["solution"]) + 1) // 2
             for i, uci in enumerate(ex["solution"]):
                 move = chess.Move.from_uci(uci)
-                assert move in board.legal_moves, (l["id"], uci)
+                assert move in board.legal_moves, (les["id"], uci)
                 if i % 2 == 0:
                     assert uci in ex["accept"][i // 2]
                 board.push(move)
@@ -148,15 +148,15 @@ def test_lessons_content_is_valid():
 def test_lesson_listing_progress_and_recommendation(client, con):
     weak = [{"key": "tag:fork", "label": "Fork", "detail": "3 allowed"}]
     items = lessons.listing(con, weak)
-    rec = [l for l in items if l["recommended"]]
+    rec = [les for les in items if les["recommended"]]
     assert rec[0]["id"] == "forks" and rec[0]["reason"].startswith("Fork")
     # With no data, the first lesson is recommended.
-    assert [l["id"] for l in lessons.listing(con, []) if l["recommended"]] == ["hanging-pieces"]
+    assert [les["id"] for les in lessons.listing(con, []) if les["recommended"]] == ["hanging-pieces"]
 
     out = client.post("/api/lessons/forks/progress", json={"examples_done": 2, "drill_correct": 8, "drill_total": 10, "completed": True}).json()
     assert out["completed_at"] and out["drill_correct"] == 8
     listing = client.get("/api/lessons").json()
-    assert next(l for l in listing if l["id"] == "forks")["completed"]
+    assert next(les for les in listing if les["id"] == "forks")["completed"]
     assert client.get("/api/lessons/forks").json()["examples"][0]["solution"]
     assert client.get("/api/lessons/nope").status_code == 404
 
@@ -199,7 +199,7 @@ def test_plan_and_progress_endpoints(client):
 
 
 def test_strength_options():
-    opts, limit = play.strength_options(1500)
+    opts, _limit = play.strength_options(1500)
     assert opts["UCI_LimitStrength"] and opts["UCI_Elo"] == 1500
     weak, wl = play.strength_options(600)
     assert not weak["UCI_LimitStrength"] and weak["Skill Level"] == 0 and wl.depth == 1

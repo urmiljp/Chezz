@@ -30,18 +30,19 @@ Python and JavaScript packages automatically. You only install the **system requ
 
 | Package | Required | Tested with | Purpose | License |
 |---|---|---|---|---|
-| [fastapi](https://pypi.org/project/fastapi/) | >= 0.110 | 0.162.0 | Local HTTP API | MIT |
-| [uvicorn](https://pypi.org/project/uvicorn/) | >= 0.29 | 0.54.0 | Web server | BSD-3-Clause |
-| [chess](https://pypi.org/project/chess/) (python-chess) | >= 1.10 | 1.11.2 | Move generation, PGN parsing, talking to Stockfish | GPL-3.0-or-later |
+| [fastapi](https://pypi.org/project/fastapi/) | >= 0.110 | 0.168.0 | Local HTTP API | MIT |
+| [uvicorn](https://pypi.org/project/uvicorn/) | >= 0.29 | 0.56.0 | Web server | BSD-3-Clause |
+| [chess](https://pypi.org/project/chess/) (python-chess) | >= 1.10 | 2.0.0 (1.11.2 also tested) | Move generation, PGN parsing, talking to Stockfish | GPL-3.0-or-later |
 | [pywebview](https://pypi.org/project/pywebview/) | >= 5.0 | 6.2.1 | Native desktop window | BSD-3-Clause |
-| [zstandard](https://pypi.org/project/zstandard/) | >= 0.22 | 0.25.0 | Reading the compressed Lichess puzzle file | BSD-3-Clause |
+| [zstandard](https://pypi.org/project/zstandard/) | >= 0.22 | 0.26.0 | Reading the compressed Lichess puzzle file | BSD-3-Clause |
 
-### Development and tests (only for running the tests: `pip install -e ".[dev]"`)
+### Development and tests (only for development: `uv sync`, or `pip install -e ".[dev]"`)
 
 | Package | Required | Tested with | Purpose | License |
 |---|---|---|---|---|
 | [pytest](https://pypi.org/project/pytest/) | >= 8 | 9.2.0 | Test runner | MIT |
-| [httpx](https://pypi.org/project/httpx/) | >= 0.27 | 0.28.1 | HTTP client for API tests | BSD-3-Clause |
+| [httpx2](https://pypi.org/project/httpx2/) | >= 2.0 | 2.18.1 | HTTP client behind Starlette's TestClient | BSD-3-Clause |
+| [ruff](https://pypi.org/project/ruff/) | >= 0.8 | 0.17.7 | Linter | MIT |
 
 ### Installed automatically with the packages above
 
@@ -55,7 +56,7 @@ Python and JavaScript packages automatically. You only install the **system requ
 | annotated-doc | 0.0.5 | fastapi | MIT |
 | opentelemetry-api | 1.45.2 | fastapi | Apache-2.0 |
 | typing-extensions | 4.16.0 | several | PSF-2.0 |
-| anyio | 4.16.0 | starlette, httpx | MIT |
+| anyio | 4.16.0 | starlette, httpx2 | MIT |
 | idna | 3.20 | anyio | BSD-3-Clause |
 | click | 8.5.1 | uvicorn | BSD-3-Clause |
 | h11 | 0.16.0 | uvicorn | MIT |
@@ -66,8 +67,8 @@ Python and JavaScript packages automatically. You only install the **system requ
 | cffi | 2.1.1 | clr-loader (Windows only) | MIT-0 |
 | pycparser | 3.12 | cffi (Windows only) | BSD-3-Clause |
 | pyobjc-* | — | pywebview (macOS only) | MIT |
-| httpcore | 1.0.9 | httpx (dev) | BSD-3-Clause |
-| certifi | 2026.10.23 | httpx (dev) | MPL-2.0 |
+| httpcore2 | 2.18.1 | httpx2 (dev) | BSD-3-Clause |
+| certifi | 2026.10.23 | httpx2 (dev) | MPL-2.0 |
 | iniconfig, pluggy, packaging, pygments, colorama | — | pytest (dev) | MIT / BSD / Apache-2.0 |
 
 On Linux, the native window uses your distribution's PyGObject (see above) instead of pythonnet.
@@ -84,6 +85,21 @@ On Linux, the native window uses your distribution's PyGObject (see above) inste
 | [@fontsource-variable/hanken-grotesk](https://www.npmjs.com/package/@fontsource-variable/hanken-grotesk) | ^5.3.0 | 5.3.0 | Interface font | OFL-1.1 |
 | [@fontsource-variable/fraunces](https://www.npmjs.com/package/@fontsource-variable/fraunces) | ^5.3.0 | 5.3.0 | Heading font | OFL-1.1 |
 
+### Piece sets (in `web/public/pieces/`, from [lichess-org/lila](https://github.com/lichess-org/lila))
+
+Chosen in the Board look dialog (sidebar button next to the theme switch, or Ctrl+K). The default is chessground's *cburnett* set above.
+
+| Set | Author | License |
+|---|---|---|
+| merida | Armando Hernandez Marroquin | GPL-2.0-or-later |
+| chessnut | Alexis Luengas | Apache-2.0 |
+| fantasy | Maurizio Monge | MIT |
+| spatial | Maurizio Monge | MIT |
+| mpchess | Maxime Chupin | GPL-3.0-or-later |
+
+`web/public/pieces/LICENSES.md` repeats this next to the files. Lichess sets under non-commercial licenses
+(CC BY-NC-SA) are left out because they are not GPL-compatible.
+
 Fonts and all other assets are bundled locally, so the app never loads anything from the internet.
 
 ### Build tools (only needed to build the interface)
@@ -92,6 +108,7 @@ Fonts and all other assets are bundled locally, so the app never loads anything 
 |---|---|---|---|---|
 | [vite](https://www.npmjs.com/package/vite) | ^6.0.0 | 6.4.5 | Bundler and dev server | MIT |
 | [typescript](https://www.npmjs.com/package/typescript) | ^5.6.0 | 5.9.3 | Type checking | Apache-2.0 |
+| [vitest](https://www.npmjs.com/package/vitest) | ^3.2.7 | 3.2.7 | Interface tests | MIT |
 
 Vite brings in esbuild, rollup, postcss and a few small helpers (all MIT, ISC or BSD).
 `web/package-lock.json` pins the exact versions.

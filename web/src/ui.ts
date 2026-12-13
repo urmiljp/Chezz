@@ -76,8 +76,9 @@ export function toast(message: string, opts: { error?: boolean; action?: { label
   setTimeout(() => el.remove(), opts.error ? 8000 : 5000);
 }
 
-export function modal(title: string, body: Node, actions: HTMLElement[] = []): { close: () => void; root: HTMLElement } {
+export function modal(title: string, body: Node, actions: HTMLElement[] = [], onClose?: () => void): { close: () => void; root: HTMLElement } {
   const close = () => {
+    onClose?.();
     overlay.remove();
     document.removeEventListener('keydown', onKey, true);
   };

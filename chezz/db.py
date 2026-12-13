@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 SCHEMA = """
@@ -203,13 +204,31 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 """
 
-# Columns added after a table was first released: (table, column, declaration).
+def _add_column(table: str, column: str, decl: str):
+    """Idempotent: databases from before user_version was tracked may already have the column."""
+    def migrate(con: sqlite3.Connection) -> None:
+        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    return migrate
+
+
+def _reset_own_puzzle_ratings(con: sqlite3.Connection) -> None:
+    """Own puzzles used to be rated at the player's game Elo; start them at the current puzzle rating."""
+    rating = kv_get(con, "puzzle_rating", "1500")
+    con.execute("UPDATE puzzles SET rating = ? WHERE source = 'own'", (round(float(rating)),))
+
+
+# Schema changes after first release, in order. PRAGMA user_version = how many have been applied.
+# Append only: never edit or reorder a released entry.
 MIGRATIONS = [
-    ("analysis_runs", "tagged", "INTEGER NOT NULL DEFAULT 0"),
-    ("analysis_runs", "puzzled", "INTEGER NOT NULL DEFAULT 0"),
-    ("move_evals", "phase", "TEXT"),
-    ("games", "reviewed_at", "TEXT"),
+    _add_column("analysis_runs", "tagged", "INTEGER NOT NULL DEFAULT 0"),
+    _add_column("analysis_runs", "puzzled", "INTEGER NOT NULL DEFAULT 0"),
+    _add_column("move_evals", "phase", "TEXT"),
+    _add_column("games", "reviewed_at", "TEXT"),
+    _add_column("move_evals", "second_win", "REAL"),  # White-POV win% of the engine's second-best line
+    _reset_own_puzzle_ratings,
 ]
+SCHEMA_VERSION = len(MIGRATIONS)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -223,13 +242,23 @@ def connect(path: Path) -> sqlite3.Connection:
 
 
 def init_db(path: Path) -> None:
+    """Create the schema, then apply pending migrations (backing up an existing database first)."""
+    existed = path.exists() and path.stat().st_size > 0
     con = connect(path)
-    con.executescript(SCHEMA)
-    for table, column, decl in MIGRATIONS:
-        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
-            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-    con.commit()
-    con.close()
+    try:
+        con.executescript(SCHEMA)
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            return
+        if existed:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup(con, path.parent / "backups" / f"chezz-pre-v{SCHEMA_VERSION}-{stamp}.db")
+        for n in range(version, SCHEMA_VERSION):
+            with con:  # one transaction per migration
+                MIGRATIONS[n](con)
+                con.execute(f"PRAGMA user_version = {n + 1}")
+    finally:
+        con.close()
 
 
 def log_activity(con: sqlite3.Connection, kind: str, n: int = 1) -> None:

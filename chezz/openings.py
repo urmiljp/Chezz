@@ -136,13 +136,13 @@ def build_repertoire(con: sqlite3.Connection, color: str) -> int:
                 added += 1
             nxt = board.copy(stack=False)
             nxt.push(move)
-            stack.append((nxt, line + [uci]))
+            stack.append((nxt, [*line, uci]))
         else:
             for uci, n in theirs[key].items():
                 nxt = board.copy(stack=False)
                 nxt.push_uci(uci)
                 if n >= 2 or nxt.epd() in in_book:  # skip one-off sidelines outside book
-                    stack.append((nxt, line + [uci]))
+                    stack.append((nxt, [*line, uci]))
     con.commit()
     return added
 

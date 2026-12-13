@@ -18,6 +18,7 @@ from . import db, review
 from .tactics import PUZZLE_THEME
 
 START_RATING, START_RD, MIN_RD, MAX_RD = 1500.0, 350.0, 60.0, 350.0
+OWN_PUZZLE_RD = 150.0  # own puzzles have no crowd rating: they move fast toward their real difficulty
 LEITNER_DAYS = [1, 3, 7, 14, 30]  # box 1..5; passing box 5 retires the card
 # Themes indexed from the Lichess DB (the ones lessons, weaknesses and the filter use).
 THEMES = [
@@ -81,6 +82,10 @@ def record_attempt(con: sqlite3.Connection, puzzle_id: int, solved: bool, hints:
         new_r, new_rd = glicko(r, rd, p["rating"], 75, 1.0 if solved else 0.0)
         db.kv_set(con, "puzzle_rating", round(new_r, 1))
         db.kv_set(con, "puzzle_rd", round(new_rd, 1))
+    elif p["source"] == "own":
+        # Your rating stays put; the puzzle's own rating learns from your result (it "wins" when you fail).
+        puzzle_r, _ = glicko(p["rating"], OWN_PUZZLE_RD, r, rd, 0.0 if solved else 1.0)
+        con.execute("UPDATE puzzles SET rating = ? WHERE id = ?", (round(puzzle_r), puzzle_id))
     con.execute(
         "INSERT INTO puzzle_attempts (puzzle_id, solved, hints, seconds, rated, rating_after) VALUES (?, ?, ?, ?, ?, ?)",
         (puzzle_id, int(solved), hints, seconds, int(rated), round(new_r, 1)),
@@ -116,14 +121,14 @@ def _unique_best(engine, board: chess.Board, limit) -> chess.Move | None:
 
 def make_own_puzzles(con: sqlite3.Connection, engine, run_id: int) -> int:
     run = con.execute(
-        "SELECT r.id, r.depth, r.movetime_ms, g.id AS game_id, g.user_color, g.white_elo, g.black_elo "
+        "SELECT r.id, r.depth, r.movetime_ms, g.id AS game_id, g.user_color "
         "FROM analysis_runs r JOIN games g ON g.id = r.game_id WHERE r.id = ?", (run_id,)
     ).fetchone()
     made = 0
     if run and run["user_color"]:
         rows = con.execute("SELECT * FROM move_evals WHERE run_id = ? ORDER BY ply", (run_id,)).fetchall()
         limit = chess.engine.Limit(time=run["movetime_ms"] / 1000) if run["movetime_ms"] else chess.engine.Limit(depth=min(run["depth"] or 14, 16))
-        elo = run["white_elo"] if run["user_color"] == "white" else run["black_elo"]
+        start_rating = round(player_rating(con)[0])  # you blundered here, so it starts at your level
         for row in rows:
             if row["ply"] < 2 or row["color"] != run["user_color"] or row["classification"] not in ("mistake", "blunder"):
                 continue
@@ -157,13 +162,16 @@ def make_own_puzzles(con: sqlite3.Connection, engine, run_id: int) -> int:
             cur = con.execute(
                 "INSERT OR IGNORE INTO puzzles (source, source_id, fen, moves, rating, themes, game_id, ply) "
                 "VALUES ('own', ?, ?, ?, ?, ?, ?, ?)",
-                (f"{run['game_id']}:{row['ply']}", setup["fen"], " ".join(moves), elo or 1200, " ".join(sorted(themes)),
+                (f"{run['game_id']}:{row['ply']}", setup["fen"], " ".join(moves), start_rating, " ".join(sorted(themes)),
                  run["game_id"], row["ply"]),
             )
             if cur.rowcount:
                 made += 1
                 con.executemany("INSERT OR IGNORE INTO puzzle_themes (puzzle_id, theme) VALUES (?, ?)",
                                 [(cur.lastrowid, t) for t in themes])
+            # Commit each puzzle: holding the write lock across the next engine searches would block the
+            # other analysis threads' writes past busy_timeout and fail their runs.
+            con.commit()
     con.execute("UPDATE analysis_runs SET puzzled = 1 WHERE id = ?", (run_id,))
     con.commit()
     return made
@@ -223,7 +231,7 @@ class LichessImporter:
     def _run(self, source: Path, min_popularity: int, min_plays: int) -> None:
         try:
             import_lichess_file(source, self.db_path, min_popularity, min_plays, self.state)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - shown to the user as the import's error
             self.state["error"] = str(exc) or type(exc).__name__
         finally:
             self.state["running"] = False
@@ -233,7 +241,7 @@ def import_lichess_file(source: Path, db_path: Path, min_popularity: int = 80, m
                         state: dict | None = None) -> int:
     state = state if state is not None else {}
     size = source.stat().st_size or 1
-    raw = open(source, "rb")
+    raw = open(source, "rb")  # noqa: SIM115 - closed in the finally below; zstandard wraps it
     try:
         if source.suffix == ".zst":
             import zstandard

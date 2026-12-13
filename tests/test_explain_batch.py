@@ -99,7 +99,7 @@ def test_batch_export_splits_files_and_respects_filters_and_limit(client, cfg):
         assert path.read_text(encoding="utf-8") == part["text"]
         assert part["text"].startswith(f"# Chezz: explanation batch ({len(part['games'])} games)")
         assert [int(g) for g in PROMPT_GAME.findall(part["text"])] == part["games"]
-        keys = [l for l in part["text"].splitlines() if l.startswith("### KEY ") and "<fen>" not in l]
+        keys = [line for line in part["text"].splitlines() if line.startswith("### KEY ") and "<fen>" not in line]
         assert len(keys) == part["count"] == len(part["games"])  # one seeded blunder per game
 
     # Whole-game scope: one KEY block per move of every game.

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 INCLUDE = [
     "chezz", "assets", "content", "samples", "tests", "scripts", "web/dist", "web/src", "web/index.html",
     "web/package.json", "web/package-lock.json", "web/tsconfig.json", "web/vite.config.ts",
-    "pyproject.toml", "config.example.toml", "LICENSE", "run.bat", "run.sh", "README.md", "DEPENDENCIES.md", ".gitattributes",
+    "pyproject.toml", "uv.lock", "config.example.toml", "LICENSE", "run.bat", "run.sh", "README.md", "DEPENDENCIES.md", ".gitattributes",
 ]
 
 

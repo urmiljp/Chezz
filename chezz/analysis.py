@@ -1,5 +1,7 @@
 """Background engine analysis (one reused Stockfish process) and reading stored reviews."""
+import contextlib
 import io
+import itertools
 import os
 import re
 import shutil
@@ -41,16 +43,34 @@ def mover(ply_index: int, start_white: bool) -> str:
     return "white" if (ply_index % 2 == 0) == start_white else "black"
 
 
-def evaluate(engine: chess.engine.SimpleEngine, board: chess.Board, limit: chess.engine.Limit, game_key) -> dict:
+def evaluate(engine: chess.engine.SimpleEngine, board: chess.Board, limit: chess.engine.Limit, game_key,
+             played: str | None = None) -> dict:
+    """Best line, White's view. When the move `played` is the engine's best, also the win% of the best
+    *other* move ('second'), for only-move detection. A second search on just those positions costs far
+    less than MultiPV 2 everywhere (measured: MultiPV 2 adds ~155% at depth 16)."""
     if board.is_checkmate():
-        return {"cp": None, "mate": None, "win": 0.0 if board.turn == chess.WHITE else 100.0, "best": None, "pv": []}
+        return {"cp": None, "mate": None, "win": 0.0 if board.turn == chess.WHITE else 100.0, "best": None, "pv": [],
+                "second": None}
     if board.is_game_over():
-        return {"cp": None, "mate": None, "win": 50.0, "best": None, "pv": []}
+        return {"cp": None, "mate": None, "win": 50.0, "best": None, "pv": [], "second": None}
     info = engine.analyse(board, limit, game=game_key)
     score = info["score"].white()
     cp, mate = score.score(), score.mate()
     pv = [m.uci() for m in info.get("pv", [])[:10]]
-    return {"cp": cp, "mate": mate, "win": review.win_percent(cp, mate), "best": pv[0] if pv else None, "pv": pv}
+    best = pv[0] if pv else None
+    second = None
+    others = [m for m in board.legal_moves if m.uci() != best]
+    if played and played == best and others:
+        s2 = engine.analyse(board, limit, root_moves=others, game=game_key)["score"].white()
+        second = review.win_percent(s2.score(), s2.mate())
+    return {"cp": cp, "mate": mate, "win": review.win_percent(cp, mate), "best": best, "pv": pv, "second": second}
+
+
+def resolve_workers(cfg: Config) -> int:
+    """Configured worker count, or auto (0): one engine per `threads` cores, at most 4."""
+    if cfg.workers > 0:
+        return cfg.workers
+    return max(1, min(4, (os.cpu_count() or 2) // max(1, cfg.threads)))
 
 
 def build_rows(fens: list[str], moves: list[tuple[str, str]], evals: list[dict], clocks: list, tc: str | None,
@@ -58,9 +78,9 @@ def build_rows(fens: list[str], moves: list[tuple[str, str]], evals: list[dict],
     """Combine per-position evals into move_evals rows (ply 0 = start position)."""
     clock_info = review.clock_data(clocks, tc, start_white)
     rows = []
-    for ply, (fen, ev) in enumerate(zip(fens, evals)):
+    for ply, (fen, ev) in enumerate(zip(fens, evals, strict=False)):
         row = {"ply": ply, "fen": fen, "cp": ev["cp"], "mate": ev["mate"], "win": ev["win"],
-               "best_uci": ev["best"], "pv": " ".join(ev["pv"]), "move_uci": None, "san": None, "color": None,
+               "best_uci": ev["best"], "pv": " ".join(ev["pv"]), "second_win": ev.get("second"), "move_uci": None, "san": None, "color": None,
                "classification": None, "win_drop": None, "accuracy": None, "clock": None, "time_spent": None,
                "time_trouble": 0}
         if ply > 0:
@@ -77,67 +97,91 @@ def build_rows(fens: list[str], moves: list[tuple[str, str]], evals: list[dict],
 
 
 class AnalysisWorker:
-    """Processes queued analysis_runs one at a time in a daemon thread; the engine is started once and reused."""
+    """A pool of analysis threads, each with its own Stockfish (started once, reused), taking queued
+    analysis_runs oldest first. Several single-game engines beat one multi-threaded engine at the
+    shallow depths used here. Thread 0 alone does the idle work (tactic tags, own puzzles)."""
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.engine_path = find_engine(cfg)
         self.engine_name: str | None = None
-        self._engine: chess.engine.SimpleEngine | None = None
-        self._wake = threading.Event()
+        self.workers = resolve_workers(cfg)
+        self._engines: list[chess.engine.SimpleEngine | None] = [None] * self.workers
+        self._cond = threading.Condition()
+        self._generation = 0  # bumped by notify(); a thread sleeps only if nothing new arrived since it looked
+        self._claim = threading.Lock()
         self._stop = False
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
 
     def start(self) -> None:
         con = db.connect(self.cfg.db_path)
         con.execute("UPDATE analysis_runs SET status = 'queued', progress = 0 WHERE status = 'running'")
         con.commit()
         con.close()
-        self._thread = threading.Thread(target=self._loop, name="analysis", daemon=True)
-        self._thread.start()
+        self._threads = [threading.Thread(target=self._loop, args=(i,), name=f"analysis-{i}", daemon=True)
+                         for i in range(self.workers)]
+        for t in self._threads:
+            t.start()
 
     def stop(self) -> None:
-        self._stop = True
-        self._wake.set()
-        if self._thread:
-            self._thread.join(timeout=10)
-        self._close_engine()
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+        for t in self._threads:
+            t.join(timeout=10)
+        for i in range(self.workers):
+            self._close_engine(i)
 
     def notify(self) -> None:
-        self._wake.set()
+        with self._cond:
+            self._generation += 1
+            self._cond.notify_all()
 
-    def _get_engine(self) -> chess.engine.SimpleEngine:
-        if self._engine is None:
+    def _get_engine(self, i: int = 0) -> chess.engine.SimpleEngine:
+        engine = self._engines[i]
+        if engine is None:
             if not self.engine_path:
                 raise RuntimeError("Stockfish not found. Set [engine] path in config.toml.")
-            self._engine = chess.engine.SimpleEngine.popen_uci(self.engine_path)
-            self._engine.configure({"Threads": self.cfg.threads, "Hash": self.cfg.hash_mb})
-            self.engine_name = self._engine.id.get("name", Path(self.engine_path).stem)
-        return self._engine
+            engine = chess.engine.SimpleEngine.popen_uci(self.engine_path)
+            engine.configure({"Threads": self.cfg.threads, "Hash": self.cfg.hash_mb})
+            self.engine_name = engine.id.get("name", Path(self.engine_path).stem)
+            self._engines[i] = engine
+        return engine
 
-    def _close_engine(self) -> None:
-        if self._engine is not None:
-            try:
-                self._engine.quit()
-            except Exception:
-                pass
-            self._engine = None
+    def _close_engine(self, i: int = 0) -> None:
+        engine, self._engines[i] = self._engines[i], None
+        if engine is not None:
+            # Already dead: nothing left to shut down.
+            with contextlib.suppress(chess.engine.EngineError, chess.engine.EngineTerminatedError, OSError, TimeoutError):
+                engine.quit()
 
-    def _loop(self) -> None:
-        con = db.connect(self.cfg.db_path)
-        while not self._stop:
-            self._wake.clear()
+    def _claim_run(self, con: sqlite3.Connection) -> sqlite3.Row | None:
+        """Take the oldest queued run and mark it running, so no other thread picks it."""
+        with self._claim:
             run = con.execute(
                 "SELECT r.id, r.depth, r.movetime_ms, g.pgn, g.time_control FROM analysis_runs r "
                 "JOIN games g ON g.id = r.game_id WHERE r.status = 'queued' ORDER BY r.id LIMIT 1"
             ).fetchone()
+            if run is not None:
+                con.execute("UPDATE analysis_runs SET status = 'running', progress = 0 WHERE id = ?", (run["id"],))
+                con.commit()
+            return run
+
+    def _loop(self, i: int) -> None:
+        con = db.connect(self.cfg.db_path)
+        while not self._stop:
+            seen = self._generation
+            run = self._claim_run(con)
             if run is None:
-                if not self._postprocess(con):
-                    self._wake.wait()
+                if i == 0 and self._postprocess(con):
+                    continue
+                with self._cond:
+                    while not self._stop and self._generation == seen:
+                        self._cond.wait()
                 continue
             try:
-                self._analyse(con, run)
-            except Exception as exc:
+                self._analyse(con, run, i)
+            except Exception as exc:  # noqa: BLE001 - any failure marks the run 'error' and the thread goes on
                 con.rollback()
                 con.execute(
                     "UPDATE analysis_runs SET status = 'error', error = ?, finished_at = datetime('now') WHERE id = ?",
@@ -145,7 +189,8 @@ class AnalysisWorker:
                 )
                 con.commit()
                 if isinstance(exc, (chess.engine.EngineError, chess.engine.EngineTerminatedError)):
-                    self._close_engine()
+                    self._close_engine(i)
+            self.notify()  # wake thread 0 for the idle work this run created (puzzles)
         con.close()
 
     def _postprocess(self, con: sqlite3.Connection) -> bool:
@@ -163,15 +208,15 @@ class AnalysisWorker:
         if row is None:
             return False
         try:
-            puzzles.make_own_puzzles(con, self._get_engine(), row["id"])
-        except Exception:
+            puzzles.make_own_puzzles(con, self._get_engine(0), row["id"])
+        except Exception:  # noqa: BLE001 - skip this run's puzzles rather than retry it forever
             con.rollback()
             con.execute("UPDATE analysis_runs SET puzzled = 1 WHERE id = ?", (row["id"],))
             con.commit()
-            self._close_engine()
+            self._close_engine(0)
         return True
 
-    def _analyse(self, con: sqlite3.Connection, run: sqlite3.Row) -> None:
+    def _analyse(self, con: sqlite3.Connection, run: sqlite3.Row, i: int = 0) -> None:
         game = chess.pgn.read_game(io.StringIO(run["pgn"]))
         board = game.board()
         start_white = board.turn == chess.WHITE
@@ -184,10 +229,10 @@ class AnalysisWorker:
             boards.append(board.copy(stack=False))
             clocks.append(node.clock())
 
-        engine = self._get_engine()
+        engine = self._get_engine(i)
         limit = chess.engine.Limit(time=run["movetime_ms"] / 1000) if run["movetime_ms"] else chess.engine.Limit(depth=run["depth"])
         con.execute(
-            "UPDATE analysis_runs SET status = 'running', engine = ?, total = ?, progress = 0 WHERE id = ?",
+            "UPDATE analysis_runs SET engine = ?, total = ?, progress = 0 WHERE id = ?",
             (self.engine_name, len(boards), run["id"]),
         )
         con.commit()
@@ -196,7 +241,7 @@ class AnalysisWorker:
         for i, b in enumerate(boards):
             if self._stop:
                 return  # left as 'running'; reset to 'queued' on next start
-            evals.append(evaluate(engine, b, limit, game_key=run["id"]))
+            evals.append(evaluate(engine, b, limit, game_key=run["id"], played=moves[i][0] if i < len(moves) else None))
             con.execute("UPDATE analysis_runs SET progress = ? WHERE id = ?", (i + 1, run["id"]))
             con.commit()
 
@@ -288,7 +333,9 @@ def load_review(con: sqlite3.Connection, game_id: int) -> dict:
     result["positions"] = [{"ply": r["ply"], "win": r["win"], "eval": _eval_label(r)} for r in rows]
     counts = {c: {k: 0 for k in review.CLASSES} for c in ("white", "black")}
     trouble = {"white": 0, "black": 0}
-    for before, after in zip(rows, rows[1:]):
+    only = {"white": 0, "black": 0}
+    missed = {"white": 0, "black": 0}
+    for before, after in itertools.pairwise(rows):
         board = chess.Board(before["fen"])
         best, reply = before["best_uci"], after["best_uci"]
         prev_own = rows[after["ply"] - 2] if after["ply"] >= 2 else None  # mover's previous move
@@ -320,15 +367,23 @@ def load_review(con: sqlite3.Connection, game_id: int) -> dict:
             "is_user": after["color"] == user_color,
             "phase": after["phase"],
             "tags": move_tags.get(after["ply"], []),
+            "only_move": review.is_only_move(after["move_uci"], best, before["win"], before["second_win"], after["color"]),
+            # The opponent's previous move was a mistake or blunder and this move failed to punish it.
+            "missed_chance": bool(before["classification"] in ("mistake", "blunder")
+                                  and after["classification"] in ERROR_CLASSES),
         }
         exp = imported.get((before["fen"], after["move_uci"]))
         info["explanation"] = exp["text"] if exp else review.explain(info)
         info["explanation_source"] = exp["source"] if exp else "template"
         counts[after["color"]][after["classification"]] += 1
         trouble[after["color"]] += int(after["time_trouble"])
+        only[after["color"]] += int(info["only_move"])
+        missed[after["color"]] += int(info["missed_chance"])
         result["moves"].append(info)
     result["run"]["counts"] = counts
     result["run"]["time_trouble"] = trouble
+    result["run"]["only_moves"] = only
+    result["run"]["missed_chances"] = missed
     return result
 
 
@@ -342,7 +397,7 @@ LLM_TASK = {
 }
 LLM_HEADER = """# Chezz: explanation batch
 
-You are a friendly chess coach for a club player rated about 1200.{player}
+You are a friendly chess coach for {audience}.{player}
 {task} Use plain language and name concrete ideas (hanging piece, fork, pin, skewer, back-rank,
 discovered attack, missed mate) when they apply. Only rely on the engine data given: it is exact,
 so do not work out moves or positions yourself.
@@ -366,6 +421,17 @@ def _clock(sec: float | None) -> str:
     return f"{int(sec // 60)}:{int(sec % 60):02d}"
 
 
+def _user_elo(game: sqlite3.Row) -> int | None:
+    side = game["user_color"]
+    return game[f"{side}_elo"] if side else None
+
+
+def _audience(games: list[sqlite3.Row]) -> str:
+    """Who the coach is talking to: the player's rating from these games (averaged), if any is known."""
+    elos = [e for e in map(_user_elo, games) if e]
+    return f"a club player rated about {round(sum(elos) / len(elos), -1):.0f}" if elos else "a club player"
+
+
 def _player(game: sqlite3.Row) -> str:
     side = game["user_color"]
     return f" They played {side} ({game[side]}) in this game." if side else ""
@@ -386,7 +452,7 @@ def _game_section(con: sqlite3.Connection, game: sqlite3.Row, scope: str) -> tup
         line = " ".join(x["san"] for x in m["best_line"][:6])
         rows = [
             f"- Move: {label(m)} {m['san']} by {m['color']} ({m['classification']}"
-            + (f", {m['phase']}" if m["phase"] else "") + ")",
+            + (f", {m['phase']}" if m["phase"] else "") + (", only move" if m["only_move"] else "") + ")",
             f"- Win chance for {m['color']}: {review.mover_view(m['win_before'], m['color']):.0f}% before, "
             f"{review.mover_view(m['win_after'], m['color']):.0f}% after",
             f"- Eval before: {m['eval_before']}, after: {m['eval_after']} (White's view)",
@@ -408,7 +474,7 @@ def _game_section(con: sqlite3.Connection, game: sqlite3.Row, scope: str) -> tup
 def llm_batch(con: sqlite3.Connection, game: sqlite3.Row, scope: str = "key") -> tuple[str, int]:
     """Markdown for any chat assistant: scope 'game' = every move, 'key' = inaccuracies, mistakes and blunders."""
     lines, count = _game_section(con, game, scope)
-    header = LLM_HEADER.format(player=_player(game), task=LLM_TASK[scope], game_id=game["id"])
+    header = LLM_HEADER.format(audience=_audience([game]), player=_player(game), task=LLM_TASK[scope], game_id=game["id"])
     return "\n".join([header, *lines]), count
 
 
@@ -422,7 +488,7 @@ LLM_TASK_MULTI = {
 }
 LLM_HEADER_MULTI = """# Chezz: explanation batch ({games})
 
-You are a friendly chess coach for a club player rated about 1200. The {games} below {verb} theirs.
+You are a friendly chess coach for {audience}. The {games} below {verb} theirs.
 {task} Use plain language and name concrete ideas (hanging piece, fork, pin, skewer, back-rank,
 discovered attack, missed mate) when they apply. Only rely on the engine data given: it is exact,
 so do not work out moves or positions yourself.
@@ -447,7 +513,7 @@ def llm_batch_multi(con: sqlite3.Connection, games: list[sqlite3.Row], scope: st
     """One prompt covering several games; the reply imports with import_explanations like a single-game one.
     In 'key' scope a game without errors is still included so it gets a summary. Returns (text, KEY blocks)."""
     n = len(games)
-    out = [LLM_HEADER_MULTI.format(games=f"{n} game{'' if n == 1 else 's'}", verb="is" if n == 1 else "are",
+    out = [LLM_HEADER_MULTI.format(audience=_audience(games), games=f"{n} game{'' if n == 1 else 's'}", verb="is" if n == 1 else "are",
                                    task=LLM_TASK_MULTI[scope])]
     total = 0
     for game in games:
