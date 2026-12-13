@@ -1,9 +1,10 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
 from conftest import SAMPLE
 
-from chezz import ingest
+from chezz import api, ingest
 
 
 def test_import_list_and_filters(client):
@@ -78,6 +79,8 @@ def test_wal_mode_enabled(cfg, client):
     con.close()
 
 
+@pytest.mark.skipif(not (api.WEB_DIST / "index.html").exists(),
+                    reason="interface not built (web/dist); CI builds it in the Frontend job")
 def test_frontend_is_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "<div id=\"app\">" in r.text

@@ -83,6 +83,11 @@ commits use the GitHub no-reply address; screenshots and samples use made-up pla
 zip left out `web/public/` (piece sets, their licences, favicon), so a rebuild from the zip lost them;
 `build_frontend_if_stale` now also watches `web/public/`. Zip checked: 246 files, 62 piece files, no data.
 
+**First CI run (cd4d0b0) failed** in all four Python jobs, Frontend passed. Cause: `test_frontend_is_served`
+needs `web/dist`, which only exists after a frontend build (present locally, absent in CI's Python jobs).
+Now skipped when the interface isn't built. Fresh clone: 140 passed, 1 skipped on Python 3.12 and 3.11.
+Not reproduced locally: the Linux engine tests with Ubuntu's Stockfish package.
+
 **Interface (approved mockups, built 2026-12-13)**
 - Game review (`web/src/game.ts`, `evalgraph.ts`): accuracy in the header; summary chips for your moves
   (click one to jump to the next such move); coach card first next to the board (labels incl. Only move /
