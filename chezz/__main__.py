@@ -17,7 +17,7 @@ WEB = ROOT / "web"
 def build_frontend_if_stale() -> None:
     """Rebuild web/dist when frontend sources are newer than the last build (needs npm)."""
     index = WEB / "dist" / "index.html"
-    sources = [WEB / "index.html", WEB / "package.json", *(WEB / "src").rglob("*")]
+    sources = [WEB / "index.html", WEB / "package.json", *(WEB / "src").rglob("*"), *(WEB / "public").rglob("*")]
     newest = max((p.stat().st_mtime for p in sources if p.is_file()), default=0)
     if index.exists() and index.stat().st_mtime >= newest:
         return

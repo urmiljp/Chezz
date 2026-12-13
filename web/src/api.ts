@@ -198,6 +198,10 @@ export interface Puzzle {
   ply: number | null;
   review_box: number | null;
   attempts: number;
+  /** Why the solution works: one sentence per solver move, the result, and the themes' definitions. */
+  explanation: { steps: string[]; result: string; ideas: { theme: string; label: string; text: string }[] };
+  /** Own puzzles: the move you made in the game, with the evaluation (White's view) before and after. */
+  played: { move: string; eval_before: string; eval_after: string } | null;
 }
 
 export interface PuzzleSummary {

@@ -485,6 +485,11 @@ a.plan-card:hover { border-color: var(--accent); }
 .board-empty .icon { width: 32px; height: 32px; color: var(--muted); }
 .board-wrap > .empty { height: 100%; }
 .puzzle-info { display: flex; flex-direction: column; gap: 8px; }
+.puzzle-why { display: flex; flex-direction: column; gap: 8px; }
+.puzzle-why h3, .puzzle-why p { margin: 0; }
+.why-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.why-result { font-weight: 600; }
+.why-ideas { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
 .chip.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 650; }
 .motif-allowed { background: var(--loss-soft); border-color: transparent; color: var(--loss); }
 .motif-missed { background: var(--accent-soft); border-color: transparent; color: var(--accent); }

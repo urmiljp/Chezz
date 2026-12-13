@@ -27,6 +27,7 @@ export async function renderPuzzles(root: HTMLElement, params: URLSearchParams):
   const status = h('div', { class: 'status-card card' });
   const actions = h('div', { class: 'row gap wrap' });
   const info = h('div', { class: 'card puzzle-info' });
+  const why = h('div', { class: 'card puzzle-why', hidden: true });
   const lichessBox = h('div');
 
   root.append(
@@ -35,7 +36,7 @@ export async function renderPuzzles(root: HTMLElement, params: URLSearchParams):
       'div',
       { class: 'game-grid' },
       h('div', { class: 'board-col' }, boardHost),
-      h('div', { class: 'side-col' }, h('div', { class: 'card stack' }, tabs, themeSel), status, actions, info, lichessBox),
+      h('div', { class: 'side-col' }, h('div', { class: 'card stack' }, tabs, themeSel), status, actions, why, info, lichessBox),
     ),
   );
 
@@ -120,6 +121,26 @@ export async function renderPuzzles(root: HTMLElement, params: URLSearchParams):
     );
   }
 
+  /** After the puzzle: why the solution works, what you played in your game, and the ideas involved. */
+  function paintWhy(p: Puzzle | null) {
+    why.hidden = !p;
+    if (!p) return fill(why);
+    const e = p.explanation;
+    fill(
+      why,
+      h('h3', {}, 'Why it works'),
+      h('ol', { class: 'why-steps' }, e.steps.map((s) => h('li', {}, s))),
+      h('p', { class: 'why-result' }, e.result),
+      p.played
+        ? h('p', { class: 'small' }, h('strong', {}, 'In your game '),
+            `you played ${p.played.move} instead (evaluation ${p.played.eval_before} to ${p.played.eval_after}, White's view).`)
+        : null,
+      e.ideas.length
+        ? h('div', { class: 'why-ideas small' }, e.ideas.map((i) => h('p', {}, h('strong', {}, `${i.label}: `), i.text)))
+        : null,
+    );
+  }
+
   /** Prefer puzzles not yet shown this visit, but never hide a due review just because it was skipped earlier:
    *  fall back to "anything but the one on screen", then to anything. */
   async function fetchNext(): Promise<Puzzle | null> {
@@ -136,6 +157,7 @@ export async function renderPuzzles(root: HTMLElement, params: URLSearchParams):
     solver?.destroy();
     solver = null;
     completed = false;
+    paintWhy(null);
     boardHost.replaceChildren();
     let failed = false;
     try {
@@ -195,6 +217,7 @@ export async function renderPuzzles(root: HTMLElement, params: URLSearchParams):
     completed = true;
     paintActions();
     paintInfo(true);
+    paintWhy(p);
     try {
       const res = await api.attempt(p.id, r.solved, r.hints, r.seconds);
       summary = await api.puzzleSummary();

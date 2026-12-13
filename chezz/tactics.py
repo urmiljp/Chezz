@@ -62,12 +62,13 @@ def _pinned(board: chess.Board, color: chess.Color) -> set[int]:
             if p.color == color and p.piece_type not in (chess.PAWN, chess.KING) and board.is_pinned(color, sq)}
 
 
-def _skewer(board: chess.Board, sq: int, victim: chess.Color) -> bool:
-    """Slider on `sq` attacks a valuable piece with a lesser (but real) piece behind it on the same line."""
+def _skewer(board: chess.Board, sq: int, victim: chess.Color) -> list[int]:
+    """Slider on `sq` attacks a valuable piece with a lesser (but real) piece behind it on the same line:
+    [front square, behind square], or [] when there is none."""
     piece = board.piece_at(sq)
     for df, dr in SLIDER_DIRS.get(piece.piece_type, []):
         f, r = chess.square_file(sq), chess.square_rank(sq)
-        found = []
+        found: list[int] = []
         while len(found) < 2:
             f, r = f + df, r + dr
             if not (0 <= f < 8 and 0 <= r < 8):
@@ -77,13 +78,13 @@ def _skewer(board: chess.Board, sq: int, victim: chess.Color) -> bool:
                 continue
             if p.color != victim:
                 break
-            found.append(p)
+            found.append(chess.square(f, r))
         if len(found) == 2:
-            front, behind = found
+            front, behind = (board.piece_at(s) for s in found)
             if front.piece_type in (chess.KING, chess.QUEEN) and VALUE[behind.piece_type] >= 3 \
                     and VALUE[front.piece_type] > VALUE[behind.piece_type]:
-                return True
-    return False
+                return found
+    return []
 
 
 def _back_rank_mate(board: chess.Board, line: list[chess.Move]) -> bool:
@@ -104,7 +105,13 @@ def _back_rank_mate(board: chess.Board, line: list[chess.Move]) -> bool:
 
 def motifs(board: chess.Board, move: chess.Move, line: list[chess.Move] | None = None) -> set[str]:
     """Tactical motifs of `move` for the side to move on `board`. `line` = move + engine continuation."""
-    tags: set[str] = set()
+    return set(motif_squares(board, move, line))
+
+
+def motif_squares(board: chess.Board, move: chess.Move, line: list[chess.Move] | None = None) -> dict[str, list[int]]:
+    """`motifs` with the squares involved: hanging_piece [captured], fork [targets], pin [pinned pieces],
+    skewer [front, behind], discovered_attack [slider, targets...], back_rank []."""
+    tags: dict[str, list[int]] = {}
     attacker, victim = board.turn, not board.turn
     piece = board.piece_at(move.from_square)
     captured = board.piece_at(move.to_square)
@@ -115,7 +122,7 @@ def motifs(board: chess.Board, move: chess.Move, line: list[chess.Move] | None =
     if captured and captured.piece_type != chess.PAWN and (
         not board.is_attacked_by(victim, move.to_square) or VALUE[captured.piece_type] > VALUE[piece.piece_type]
     ):
-        tags.add("hanging_piece")
+        tags["hanging_piece"] = [move.to_square]
 
     if not after.is_checkmate():
         value = VALUE[piece.piece_type]
@@ -124,23 +131,25 @@ def motifs(board: chess.Board, move: chess.Move, line: list[chess.Move] | None =
         cheaper_attacker = any(VALUE[after.piece_at(s).piece_type] < value for s in after.attackers(victim, move.to_square))
         safe = not attacked or (after.is_attacked_by(attacker, move.to_square) and not cheaper_attacker)
         if len(targets) >= 2 and (safe or after.is_check()):
-            tags.add("fork")
+            tags["fork"] = targets
 
         for sq, p in after.piece_map().items():
             if p.color == attacker and sq != move.to_square and p.piece_type in SLIDER_DIRS:
-                new = after.attacks(sq) - board.attacks(sq)
-                if any(_is_target(after, s, victim, VALUE[p.piece_type]) for s in new):
-                    tags.add("discovered_attack")
+                new = [s for s in after.attacks(sq) - board.attacks(sq) if _is_target(after, s, victim, VALUE[p.piece_type])]
+                if new:
+                    tags["discovered_attack"] = [sq, *new]
                     break
 
-        if any(VALUE[after.piece_at(s).piece_type] >= 3 for s in _pinned(after, victim) - _pinned(board, victim)):
-            tags.add("pin")
+        pinned = [s for s in _pinned(after, victim) - _pinned(board, victim) if VALUE[after.piece_at(s).piece_type] >= 3]
+        if pinned:
+            tags["pin"] = pinned
 
-        if piece.piece_type in SLIDER_DIRS and _skewer(after, move.to_square, victim):
-            tags.add("skewer")
+        skewer = _skewer(after, move.to_square, victim) if piece.piece_type in SLIDER_DIRS else []
+        if skewer:
+            tags["skewer"] = skewer
 
     if _back_rank_mate(board, line or [move]):
-        tags.add("back_rank")
+        tags["back_rank"] = []
     return tags
 
 

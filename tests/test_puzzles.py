@@ -121,9 +121,38 @@ def test_own_blunder_puzzle_generated(tmp_path):
         assert p["source"] == "own" and p["game_id"] == gid and p["ply"] == 4
         assert p["moves"][:2] == ["d1g4", "c8g4"]  # setup move, then the missed capture
         assert "hangingPiece" in p["themes"]
+        assert p["explanation"]["steps"][0].startswith("2...Bxg4 takes the undefended queen on g4")
+        assert p["played"]["move"] == "2...a6" and p["played"]["eval_before"].startswith("-")
         review = c.get(f"/api/games/{gid}/review").json()
         tags = review["moves"][3]["tags"]
         assert {"tag": "hanging_piece", "kind": "missed", "label": "Hanging piece"} in tags
+
+
+def test_explain_fork_with_forced_reply():
+    # The king's only square is d8 (f8 is blocked by its own bishop), then the knight takes the rook.
+    e = puzzles.explain_solution("4kb2/r2ppp2/8/1N6/8/8/5PPP/6K1 b - - 0 1", ["a7a8", "b5c7", "e8d8", "c7a8"],
+                                 ["fork", "middlegame"])
+    assert e["steps"] == ["2.Nc7+ forks the king on e8 and the rook on a8.",
+                          "After 2...Kd8 (forced), 3.Nxa8 takes the undefended rook on a8."]
+    assert e["result"] == "Overall you come out a rook ahead."
+    assert [i["theme"] for i in e["ideas"]] == ["fork"]  # game phases are not ideas
+
+
+def test_explain_mate_capture_and_checks():
+    mate = puzzles.explain_solution("6k1/5ppp/8/8/8/8/8/R5K1 b - - 0 1", ["g8h8", "a1a8"], ["mateIn1"])
+    assert mate["steps"] == ["2.Ra8# is checkmate on the back rank."] and mate["result"] == "The line ends in checkmate."
+    grab = puzzles.explain_solution("4k3/8/8/3n4/8/8/8/3QK3 b - - 0 1", ["e8e7", "d1d5"])
+    assert grab["steps"] == ["2.Qxd5 takes the undefended knight on d5."]
+    assert grab["result"] == "Overall you come out a piece ahead."
+    disc = puzzles.explain_solution("4k3/p7/8/8/4B3/8/8/4R1K1 b - - 0 1", ["a7a6", "e4b7"])
+    assert disc["steps"] == ["2.Bb7+ gives discovered check with the rook on e1."]
+
+
+def test_explain_threat_that_wins_later():
+    # The line stops at the fork, before anything is taken.
+    e = puzzles.explain_solution("r3k3/p7/8/1N6/8/8/5PPP/6K1 b - - 0 1", ["a7a6", "b5c7"])
+    assert e["steps"] == ["2.Nc7+ forks the king on e8 and the rook on a8."]
+    assert e["result"].startswith("There is no good answer to the threat")
 
 
 def _own_puzzle(con, n):

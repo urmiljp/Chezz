@@ -43,7 +43,7 @@
 | **Library** | Import PGN files from chess.com, lichess or anywhere else. Duplicates are skipped. Filter by date, colour, result, opening, time control and your own tags; star games and write notes. |
 | **Game review** | Stockfish checks every move and labels it *Book*, *Best*, *Good*, *Inaccuracy*, *Mistake* or *Blunder*, and points out *only moves* and *missed chances*. You get an accuracy score per side, an eval graph with clickable critical moments, the engine's best line, plain-English explanations, and warnings when you were low on the clock. |
 | **Insights** | Your weakness profile across all games: which game phase, which tactic (hanging pieces, forks, pins, skewers, back-rank, discovered attacks, missed mates), which openings and how time pressure costs you. |
-| **Puzzles** | Puzzles made from your own blunders, plus (optionally) millions of rated puzzles from the free Lichess database. Hints, retries, solution playback, a personal puzzle rating, and failed puzzles come back on a spaced-repetition schedule. |
+| **Puzzles** | Puzzles made from your own blunders, plus (optionally) millions of rated puzzles from the free Lichess database. Hints, retries, solution playback, a "Why it works" explanation after every puzzle, a personal puzzle rating, and failed puzzles come back on a spaced-repetition schedule. |
 | **Lessons** | 32 short lessons on core tactics, basic mates, opening principles, key endgames and popular openings. Each has an explanation, interactive examples and a 10-puzzle drill. Lessons that match your weaknesses are recommended. |
 | **Openings** | Builds a repertoire from the openings you actually play, drills it with spaced repetition, and shows the exact move where you left your repertoire or opening theory in past games. |
 | **Play** | Play full games against Stockfish from about 600 to 3000 Elo. Finished games go straight into the library and are queued for review. Practise standard endgames (king and pawn, Lucena, Philidor, basic mates). |
@@ -265,14 +265,19 @@ weakness profile; the line under the checklist names the weakness the plan is wo
 - Step through moves with the arrow keys and click the eval graph to jump to any moment.
 - Each of your moves is labelled by how much it changed your winning chances:
 
-  | Label | Winning chances lost |
-  |---|---|
-  | Book | not graded: the move follows known opening theory |
-  | Best | the engine's move, or within 1% of it |
-  | Good | less than 5% |
-  | Inaccuracy | 5 to 10% |
-  | Mistake | 10 to 15% |
-  | Blunder | 15% or more |
+  | Label | Winning chances lost | or, in a decided position, evaluation lost |
+  |---|---|---|
+  | Book | not graded: every position so far is known opening theory (other move orders count) | |
+  | Best | the engine's move, or within 1% of it | |
+  | Good | less than 5% | |
+  | Inaccuracy | 5 to 10% | 2 pawns or more |
+  | Mistake | 10 to 15% | 4 pawns or more |
+  | Blunder | 15% or more | 7 pawns or more |
+
+  The second column matters once one side is about 7 pawns ahead: winning chances hardly move
+  then, so a hung queen in a lost (or won) position would otherwise look like a good move. The harsher of
+  the two applies. Throwing away a forced mate is at least a mistake (mate in 3 or fewer) or an
+  inaccuracy (a longer mate).
 
 - **Only move:** you found the engine's move when every other move was at least 15% worse.
 - **Missed chance:** your opponent had just made a mistake or blunder, and your reply gave the advantage back.
@@ -298,7 +303,9 @@ from a date). One sentence sums up your accuracy and error rate, then **What cos
 ranks your weaknesses: tactics by how often they cost you a game (the bar is split into allowed and
 missed), game phases by the errors above your usual rate, and openings where you score under 40%.
 Each row has one practice button and the matching lesson. Below are the details by tactic, game
-phase, time pressure and opening. This profile drives the daily plan and the lesson recommendations.
+phase, time pressure and opening. Book moves are left out of every rate: they are memorised theory,
+and counting them would make your opening play look better than it is. This profile drives the daily
+plan and the lesson recommendations.
 
 ### Board look
 The board button at the bottom of the sidebar (or **Board look** in `Ctrl` + `K`) changes the board
@@ -310,7 +317,13 @@ this computer and applies to every board in the app.
 - Modes: **Mixed**, **Today's plan** (your weak themes), **My mistakes** (puzzles from your own games), **Review** (failed puzzles that are due again). You can also filter by a single theme.
 - Make moves on the board. `H` gives a hint, `Z` takes back a move, `N` goes to the next puzzle.
 - Your **puzzle rating** goes up and down with each attempt (Glicko-style). Failed puzzles return on a spaced-repetition schedule until you solve them reliably.
-- Puzzles made from your own games link back to the moment in the game where you went wrong.
+- When a puzzle ends (solved, missed, or **Show solution**), a **Why it works** card explains the
+  solution move by move: what each move attacks or wins (forks, pins, skewers, discovered attacks,
+  checks, undefended pieces), the opponent's replies, what the line wins in the end, and a one-line
+  definition of each theme in the puzzle. It is worked out from the position itself, so it needs no
+  engine or internet.
+- Puzzles made from your own games also show the move you played instead and how the evaluation
+  changed, and link back to that moment in the game.
 
 ### Lessons
 32 short lessons, each with one screen of explanation, interactive examples, then a 10-puzzle drill on the same theme:
@@ -442,9 +455,32 @@ cd web && npm run dev                   # open the URL Vite prints
 uv run python scripts/package.py
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint and tests on Linux and Windows for Python 3.11 and 3.13, plus the
-interface type check, tests and build. Pushing a tag like `v0.3.0` (matching `pyproject.toml`) builds the
-zip and attaches it to a GitHub release (`release.yml`).
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: lint and tests on
+Linux and Windows for Python 3.11 and 3.13 (engine tests on Linux, with Stockfish), plus the interface
+type check, tests and build.
+
+**Making a release.** The version lives in `pyproject.toml` and `web/package.json` (plus their lock files).
+1. Bump both, and the lock files with them (CI installs with `uv sync --locked`, so a stale `uv.lock` fails):
+   ```bash
+   # edit `version` in pyproject.toml, e.g. 0.3.0, then:
+   uv lock
+   cd web && npm version 0.3.0 --no-git-tag-version && cd ..   # package.json + package-lock.json
+   ```
+2. Run the checks locally (the same as CI): `uv run ruff check chezz tests scripts`, `uv run pytest`,
+   `cd web && npm run typecheck && npm test`.
+3. Commit (`Release 0.3.0`) and push `main`. Wait for the **CI** workflow on GitHub (Actions tab) to pass.
+4. Tag that commit and push the tag:
+   ```bash
+   git tag -a v0.3.0 -m "Chezz 0.3.0"
+   git push origin v0.3.0
+   ```
+5. The **Release** workflow (`release.yml`) runs the full CI again on the tag, checks that the tag matches
+   both versions, builds `chezz-0.3.0.zip` and publishes a GitHub release with it and notes generated from
+   the commits. Edit the notes on the Releases page if you like.
+
+If the Release workflow fails, nothing is published: fix the problem on `main`, then move the tag
+(`git tag -d v0.3.0 && git push origin :refs/tags/v0.3.0`, and tag again). Never move a tag after its
+release is out; make a new version instead.
 
 **Database changes:** append a function to `MIGRATIONS` in `chezz/db.py`; never edit a released one.
 `PRAGMA user_version` records how many have run, and the database is backed up before new ones apply.

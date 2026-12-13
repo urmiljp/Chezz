@@ -56,6 +56,33 @@ Last updated 2026-12-13. Nothing below is committed yet: it's waiting for review
   (explanations are keyed by position + move only); game accuracy still uses win% as Lichess does, so a
   hung queen in a lost position barely lowers it.
 
+- **Stale AI explanations deleted** from the real database: 11 (9 re-labelled errors + 2 now book moves);
+  backup `data/backups/chezz-pre-explanation-cleanup-20261213-193954.db`; 461 remain.
+- **Book moves left out of Insights rates** (`weakness.profile`: overall, phases, time, phase accuracy).
+  Real data: opening 30.1 errors / 100 moves (24.6 with book moves), middlegame 24.7, endgame 10.7,
+  overall 22.4; "Opening play" now ranks 3rd in "What costs you the most".
+
+**Puzzle explanations ("Why it works")** (plan approved 2026-12-13)
+- `puzzles.explain_solution`: python-chess only (no engine), for Lichess and own puzzles. One sentence per
+  solver move with move numbers (checkmate / back rank, captures incl. "undefended", promotion, fork and its
+  targets, skewer, discovered attack, pin, check / discovered / double check, else "prepares <next move>"),
+  the reply before it ("(forced)" when it was the only legal move), a result (checkmate, material won, or
+  "no good answer to the threat" when the line stops on a fork/pin/skewer), and one-line definitions of the
+  puzzle's themes (`THEME_TEXT`). Own puzzles also get the move you played and the eval before → after.
+- `tactics.motif_squares` returns the squares behind each motif; `motifs` is now `set(motif_squares(...))`,
+  so tagging and puzzle text can't disagree.
+- `web/src/puzzles.ts`: "Why it works" card, hidden until the puzzle ends (solved, failed or solution shown).
+- Checked in headless Edge on a copy of the data (light/dark, 1440/900 px, own + Lichess, via Show
+  solution). Read 20 real explanations; fixed on the way: king listed first in forks, discovered check
+  said twice, lines ending on a fork said "wins no material", same SAN for both sides ("gxh3, gxh3").
+  Known limit: quiet positional moves only get "is a quiet move that leaves no good defence".
+
+**Pre-release check (2026-12-13)**: no secrets in any commit (`GH_TOKEN` in release.yml is GitHub's own
+per-run token); no `data/`, `*.db`, `config.toml` or PGNs other than `samples/games.pgn` ever committed;
+commits use the GitHub no-reply address; screenshots and samples use made-up players. Fixed: the release
+zip left out `web/public/` (piece sets, their licences, favicon), so a rebuild from the zip lost them;
+`build_frontend_if_stale` now also watches `web/public/`. Zip checked: 246 files, 62 piece files, no data.
+
 **Interface (approved mockups, built 2026-12-13)**
 - Game review (`web/src/game.ts`, `evalgraph.ts`): accuracy in the header; summary chips for your moves
   (click one to jump to the next such move); coach card first next to the board (labels incl. Only move /
@@ -83,6 +110,8 @@ Last updated 2026-12-13. Nothing below is committed yet: it's waiting for review
   After the label fixes: 138 passed (19 new: `test_review.py` cp loss, lost mates, decided-position
   text; `test_move_labels.py` book transpositions, Progress tag share). ruff clean; typecheck clean,
   `npm test` 21 passed, build OK.
+  After puzzle explanations: 141 passed (3 new explanation tests; the Stockfish own-puzzle test also checks
+  the explanation and the move you played). typecheck clean, `npm test` 21 passed, build OK.
 - `npm run typecheck`: clean. `npm test`: 21 passed (solver 6, reviewmath 10, boardlook 5). `npm run build`: OK.
 - In the browser (Edge headless via DevTools protocol, real-data copy on port 8799, 1440x900 and 900 px,
   light and dark): review, Insights, Today and the Board look dialog checked by screenshot. `N` from 15...Be6
@@ -149,5 +178,5 @@ None. Note: the existing local `config.toml` still says `threads = 2`, which giv
 1. Review the diff (backend + interface); commit when approved. A light-theme or 900 px look at the app is
    a quick sanity check: `uv run python -m chezz --browser`.
 2. Push so CI runs for the first time.
-3. Open question: should book moves be left out of the per-phase error rates on Insights?
+3. Optional: AI explanations for puzzles through the existing export/import batch.
 4. Later (item 4 of the review): local LLM explanations, Maia opponents, learned tactic tagging, import by username.

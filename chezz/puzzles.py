@@ -14,8 +14,8 @@ from pathlib import Path
 import chess
 import chess.engine
 
-from . import db, review
-from .tactics import PUZZLE_THEME
+from . import db, review, tactics
+from .tactics import PUZZLE_THEME, motif_squares
 
 START_RATING, START_RD, MIN_RD, MAX_RD = 1500.0, 350.0, 60.0, 350.0
 OWN_PUZZLE_RD = 150.0  # own puzzles have no crowd rating: they move fast toward their real difficulty
@@ -35,7 +35,30 @@ THEME_LABELS = {
     "endgame": "Endgame", "pawnEndgame": "Pawn endgame", "rookEndgame": "Rook endgame",
     "queenEndgame": "Queen endgame", "kingsideAttack": "Kingside attack", "defensiveMove": "Defensive move",
 }
-
+# One-line definitions shown after a puzzle (the game-phase themes are not ideas, so they have none).
+THEME_TEXT = {
+    "hangingPiece": "a piece nobody defends, or one worth more than its attacker, can simply be taken.",
+    "fork": "one piece attacks two targets at once, and only one of them can be saved.",
+    "pin": "a piece can't move away because a more valuable piece (often the king) stands behind it.",
+    "skewer": "a valuable piece is attacked and must move, exposing a piece behind it on the same line.",
+    "discoveredAttack": "moving one piece out of the way opens an attack by the piece behind it.",
+    "backRankMate": "a king stuck on its first rank behind its own pawns is mated by a rook or queen.",
+    "mate": "the attack ends in checkmate.",
+    "mateIn1": "checkmate in one move.",
+    "mateIn2": "checkmate in two moves, whatever the opponent does.",
+    "mateIn3": "checkmate in three moves, whatever the opponent does.",
+    "sacrifice": "material is given up on purpose to get something bigger back.",
+    "deflection": "a defender is lured or forced away from the square or piece it guards.",
+    "attraction": "a piece, often the king, is forced onto a square where it can be attacked.",
+    "trappedPiece": "a piece has no safe square left and will be won.",
+    "doubleCheck": "two pieces give check at once, so the king has to move.",
+    "promotion": "a pawn reaches the last rank and becomes a queen (or another piece).",
+    "kingsideAttack": "the pieces go after the king where it castled.",
+    "defensiveMove": "the best move is a defence that stops the opponent's threat.",
+}
+PIECE_NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", chess.ROOK: "rook",
+              chess.QUEEN: "queen", chess.KING: "king"}
+MATERIAL = {1: "a pawn", 2: "two pawns", 3: "a piece", 5: "a rook", 9: "a queen"}
 
 # ---------- rating + spaced repetition ----------
 
@@ -375,14 +398,144 @@ def next_puzzle(con: sqlite3.Connection, lichess_path: Path, mode: str, theme: s
     return puzzle_dict(con, pid) if pid else None
 
 
+# ---------- explanations ----------
+
+def _piece(board: chess.Board, sq: int) -> str:
+    return f"the {PIECE_NAME[board.piece_at(sq).piece_type]} on {chess.square_name(sq)}"
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _balance(board: chess.Board, me: chess.Color) -> int:
+    return sum(review.PIECE_VALUES[p.piece_type] * (1 if p.color == me else -1) for p in board.piece_map().values())
+
+
+def _num(board: chess.Board, move: chess.Move) -> str:
+    """SAN with its move number ('24.Nf5', '24...Qe5'): the same SAN for both sides stays readable."""
+    return f"{board.fullmove_number}{'.' if board.turn == chess.WHITE else '...'}{board.san(move)}"
+
+
+def _discovered(after: chess.Board, tags: dict[str, list[int]]) -> list[str]:
+    """Pieces other than the king hit by a discovered attack (a discovered attack on the king is a check)."""
+    _slider, *targets = tags.get("discovered_attack", [None])
+    return [_piece(after, s) for s in targets if after.piece_at(s).piece_type != chess.KING]
+
+
+def _threat(board: chess.Board, move: chess.Move) -> bool:
+    """The move attacks material that can't all be saved (a line ending on it wins material later)."""
+    after = board.copy(stack=False)
+    after.push(move)
+    tags = motif_squares(board, move)
+    return bool({"fork", "skewer", "pin"} & set(tags)) or bool(_discovered(after, tags))
+
+
+def _describe(board: chess.Board, move: chess.Move, rest: list[chess.Move], next_san: str | None) -> str:
+    """What one solver move does, as the rest of a sentence starting with its SAN."""
+    after = board.copy(stack=False)
+    after.push(move)
+    tags = motif_squares(board, move, rest)
+    if after.is_checkmate():
+        return "is checkmate" + (" on the back rank" if "back_rank" in tags else "")
+    parts = []
+    if board.is_capture(move):
+        sq = move.to_square if not board.is_en_passant(move) else chess.square(chess.square_file(move.to_square),
+                                                                              chess.square_rank(move.from_square))
+        undefended = "hanging_piece" in tags and not board.is_attacked_by(not board.turn, sq)
+        name = PIECE_NAME[board.piece_at(sq).piece_type]
+        parts.append(f"takes the {'undefended ' if undefended else ''}{name} on {chess.square_name(sq)}")
+    if move.promotion:
+        parts.append(f"promotes to a {PIECE_NAME[move.promotion]}")
+    if "fork" in tags:
+        targets = sorted(tags["fork"], key=lambda s: -tactics.VALUE[after.piece_at(s).piece_type])  # king first
+        parts.append(f"forks {_and([_piece(after, s) for s in targets])}")
+    elif "skewer" in tags:
+        front, behind = tags["skewer"]
+        parts.append(f"attacks {_piece(after, front)}, and when it moves {_piece(after, behind)} behind it falls (a skewer)")
+    elif _discovered(after, tags):  # on the king it is a discovered check, said below
+        parts.append(f"uncovers an attack by {_piece(after, tags['discovered_attack'][0])} on "
+                     f"{_and(_discovered(after, tags))}")
+    if "pin" in tags:
+        parts.append(f"pins {_and([_piece(after, s) for s in tags['pin']])} to the king")
+    checkers = after.checkers()
+    if len(checkers) > 1:
+        parts.append("gives double check")
+    elif checkers and move.to_square not in checkers:
+        parts.append(f"gives discovered check with {_piece(after, checkers.pop())}")
+    elif checkers and not ("fork" in tags and after.king(after.turn) in tags["fork"]):
+        parts.append("gives check")
+    if not parts:
+        return f"prepares {next_san}" if next_san else "is a quiet move that leaves no good defence"
+    return _and(parts)
+
+
+def explain_solution(fen: str, moves: list[str], themes: list[str] | None = None) -> dict:
+    """Why the solution works, from python-chess facts only: one sentence per solver move (with the
+    opponent's reply before it), the overall result, and the definitions of the puzzle's themes."""
+    board = chess.Board(fen)
+    board.push_uci(moves[0])
+    me = board.turn
+    start = _balance(board, me)
+    line = [chess.Move.from_uci(u) for u in moves[1:]]
+    steps, before, threat = [], "", False
+    for i, move in enumerate(line):
+        if i % 2:  # the opponent's reply opens the next sentence
+            before = f"After {_num(board, move)}{' (forced)' if board.legal_moves.count() == 1 else ''}, "
+            board.push(move)
+            continue
+        next_san = None
+        if i + 2 < len(line):
+            ahead = board.copy(stack=False)
+            ahead.push(move)
+            ahead.push(line[i + 1])
+            next_san = _num(ahead, line[i + 2])
+        steps.append(f"{before}{_num(board, move)} {_describe(board, move, line[i:], next_san)}.")
+        threat = _threat(board, move)
+        before = ""
+        board.push(move)
+    net = _balance(board, me) - start
+    if board.is_checkmate():
+        result = "The line ends in checkmate."
+    elif net > 0:
+        result = f"Overall you come out {MATERIAL.get(net, f'{net} points of material')} ahead."
+    elif threat:  # Lichess lines often stop once the win is unavoidable
+        result = "There is no good answer to the threat: material falls on the next move."
+    else:
+        result = "It wins no material: the point is that every other move loses more."
+    ideas = [{"theme": t, "label": THEME_LABELS[t], "text": THEME_TEXT[t]} for t in themes or [] if t in THEME_TEXT]
+    return {"steps": steps, "result": result, "ideas": ideas}
+
+
+def _played_in_game(con: sqlite3.Connection, game_id: int | None, ply: int | None) -> dict | None:
+    """The move you made in your game at an own puzzle's position ('18...Qd7') and the evaluation
+    (White's view) before and after it."""
+    if game_id is None or ply is None:
+        return None
+    rows = con.execute("SELECT m.ply, m.san, m.color, m.fen, m.cp, m.mate FROM move_evals m "
+                       "JOIN latest_runs lr ON lr.run_id = m.run_id WHERE lr.game_id = ? AND m.ply IN (?, ?) "
+                       "ORDER BY m.ply", (game_id, ply - 1, ply)).fetchall()
+    if len(rows) != 2:
+        return None
+    before, row = rows
+    black = row["color"] == "black"  # the position after a Black move already shows the next move number
+    number = chess.Board(row["fen"]).fullmove_number - black
+    return {"move": f"{number}{'...' if black else '.'}{row['san']}",
+            "eval_before": review.fmt_eval(before["cp"], before["mate"]),
+            "eval_after": review.fmt_eval(row["cp"], row["mate"])}
+
+
 def puzzle_dict(con: sqlite3.Connection, pid: int) -> dict:
     p = con.execute("SELECT * FROM puzzles WHERE id = ?", (pid,)).fetchone()
     rv = con.execute("SELECT box, due FROM puzzle_reviews WHERE puzzle_id = ?", (pid,)).fetchone()
+    themes = [t for t in p["themes"].split() if t]
     return {
         "id": p["id"], "source": p["source"], "fen": p["fen"], "moves": p["moves"].split(), "rating": p["rating"],
-        "themes": [t for t in p["themes"].split() if t], "game_id": p["game_id"], "ply": p["ply"],
+        "themes": themes, "game_id": p["game_id"], "ply": p["ply"],
         "review_box": rv["box"] if rv else None,
         "attempts": con.execute("SELECT count(*) FROM puzzle_attempts WHERE puzzle_id = ?", (pid,)).fetchone()[0],
+        "explanation": explain_solution(p["fen"], p["moves"].split(), themes),
+        "played": _played_in_game(con, p["game_id"], p["ply"]),
     }
 
 
