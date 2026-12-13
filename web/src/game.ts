@@ -403,7 +403,7 @@ export async function renderGame(root: HTMLElement, id: number, startPly?: numbe
       critical.length
         ? critical.map((m) =>
             h('button', { class: `crit cls-${m.classification}${g.user_color && m.color !== g.user_color ? ' theirs' : ''}`, onClick: () => go(m.ply),
-              title: `${m.color === g.user_color ? 'Your' : `${m.color === 'white' ? 'White' : 'Black'}'s`} ${m.classification}, −${Math.round(m.win_drop)}%${m.time_trouble ? ', in time trouble' : ''}` },
+              title: `${m.color === g.user_color ? 'Your' : `${m.color === 'white' ? 'White' : 'Black'}'s`} ${m.classification}, ${Math.round(m.win_drop) >= 1 ? `−${Math.round(m.win_drop)}%` : `${m.eval_before} to ${m.eval_after}`}${m.time_trouble ? ', in time trouble' : ''}` },
               h('span', { class: `piece-dot ${m.color}` }),
               `${moveLabel(m.ply - 1)} ${m.san}${GLYPH[m.classification]}`,
               m.time_trouble ? h('span', { class: 'tt' }, icon('clock')) : null))

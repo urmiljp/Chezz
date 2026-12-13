@@ -18,9 +18,11 @@ def _cond(where: str) -> str:
 def profile(con: sqlite3.Connection, where: str = "", params: list | None = None) -> dict:
     params = params or []
     cond = _cond(where)
+    # Book moves are memorised theory, never errors: counting them would dilute every rate, the opening's most.
     moves_from = (
         "FROM games g JOIN latest_runs lr ON lr.game_id = g.id "
-        "JOIN move_evals m ON m.run_id = lr.run_id AND m.ply > 0 AND m.color = g.user_color"
+        "JOIN move_evals m ON m.run_id = lr.run_id AND m.ply > 0 AND m.color = g.user_color "
+        "AND m.classification IS NOT 'book'"
     )
     one = lambda sql: con.execute(sql, params).fetchone()
     many = lambda sql: [dict(r) for r in con.execute(sql, params)]

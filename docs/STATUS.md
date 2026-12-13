@@ -29,6 +29,33 @@ Last updated 2026-12-13. Nothing below is committed yet: it's waiting for review
 - Found while locking dependencies: python-chess 2.0 (what a fresh `run.bat`/`run.sh` install gets today)
   removed `GameNode.comment`, which crashed the opening lessons. `lessons._comment` now handles 1.x and 2.x.
 
+- **"Best" on a hung queen in a lost position** (game 42, 32.c5, -10.8 → -25.1). Stockfish was right; the
+  labels weren't: win% caps at ±10 pawns and saturates from about ±7, so in decided positions every move
+  had 0 win% loss and came out "best". `review.classify` now also takes centipawn loss (200/400/700 cp →
+  inaccuracy/mistake/blunder) and keeps the harsher of the two; below about ±7 pawns win% is always the
+  harsher, so normal positions are unchanged. Mate scores skip the cp check (win% already handles them).
+  `tactics.tag_run` re-derives labels from the stored evals and `tactics.VERSION` 3 → 4, so existing
+  analyses are re-labelled in the background at the next start (no engine re-run).
+  Game 42 now: 32.c5 blunder, 32...dxc5 blunder (didn't take the free queen), 33.d4 inaccuracy,
+  34.Qb4+ and 34...Kd7 blunders.
+- **Review of every place that reads move labels** (same session), found and fixed:
+  - Missed forced mates were "good" (mate → +15 is a ~2.5% win drop; mates skip the cp check): 22 on the real
+    data, one a mate in 1. `review.label` (now the single entry point for analysis and re-tagging) makes a
+    thrown-away mate in ≤ 3 a mistake, a longer one an inaccuracy (the engine's own move stays best).
+  - Explanation text for the new labels said "winning chances went from 2% to 2%": in a decided position
+    it now gives the eval change; the critical-moment tooltip in `game.ts` likewise ("−0%" → eval change).
+  - Two definitions of "book": the review needed each move listed in `book`, the Openings page accepts any
+    known position (transpositions). They disagreed on 6 of 43 games (e.g. 1.Nf3 Nc6 2.e4 e5 3.d4 =
+    Scotch: review said 2.e4 left book). `tactics.book_plies` now uses the Openings rule.
+  - Progress tag shares counted `DISTINCT ply` across games of a month: 2026-11 had 13 fork and 33
+    hanging-piece moves, shown as 11 and 25. Now counts moves.
+  Measured on a copy of the real database after all fixes (43 runs, 2745 moves): 134 labels change. Your
+  1373 moves: best 806 → 772, good 245 → 221, inaccuracy 86 → 110, mistake 45 → 64, blunder 104 → 112,
+  book 87 → 94.
+  Not changed (decide): 9 re-labelled moves have an imported AI explanation written for the old label
+  (explanations are keyed by position + move only); game accuracy still uses win% as Lichess does, so a
+  hung queen in a lost position barely lowers it.
+
 **Interface (approved mockups, built 2026-12-13)**
 - Game review (`web/src/game.ts`, `evalgraph.ts`): accuracy in the header; summary chips for your moves
   (click one to jump to the next such move); coach card first next to the board (labels incl. Only move /
@@ -53,6 +80,9 @@ Last updated 2026-12-13. Nothing below is committed yet: it's waiting for review
 
 - `uv run ruff check chezz tests scripts`: all checks passed.
 - `uv run pytest`: 119 passed (Stockfish 19 installed, so engine tests ran), on python-chess 2.0.0 and 1.11.2.
+  After the label fixes: 138 passed (19 new: `test_review.py` cp loss, lost mates, decided-position
+  text; `test_move_labels.py` book transpositions, Progress tag share). ruff clean; typecheck clean,
+  `npm test` 21 passed, build OK.
 - `npm run typecheck`: clean. `npm test`: 21 passed (solver 6, reviewmath 10, boardlook 5). `npm run build`: OK.
 - In the browser (Edge headless via DevTools protocol, real-data copy on port 8799, 1440x900 and 900 px,
   light and dark): review, Insights, Today and the Board look dialog checked by screenshot. `N` from 15...Be6

@@ -32,6 +32,74 @@ def test_classify_thresholds(before, after, color, expected):
     assert review.classify(before, after, color, "e2e4", "d2d4")[0] == expected
 
 
+def test_hung_queen_in_lost_position_is_a_blunder():
+    # Game 42, 32.c5 (best Qa7): -10.83 -> -25.07 for White. Both win% are 2.46 (capped), so win% alone says "best".
+    before, after = review.win_percent(-1083, None), review.win_percent(-2507, None)
+    assert review.classify(before, after, "white", "c4c5", "a4a7")[0] == "best"
+    loss = review.cp_loss(-1083, -2507, "white")
+    assert loss == 1424
+    assert review.classify(before, after, "white", "c4c5", "a4a7", loss)[0] == "blunder"
+
+
+@pytest.mark.parametrize(
+    "cp_before, cp_after, color, expected",
+    [
+        (1200, 1050, "white", "best"),         # 150 cp: under every threshold
+        (1200, 1000, "white", "inaccuracy"),   # 200 cp
+        (-1200, -800, "black", "mistake"),     # black gives back 400 cp
+        (1500, 800, "white", "blunder"),       # 700 cp
+        (100, -300, "white", "blunder"),       # 400 cp is only "mistake", but the 34% win drop is a blunder
+        (1000, 1500, "white", "best"),         # gaining is never an error
+    ],
+)
+def test_cp_loss_thresholds(cp_before, cp_after, color, expected):
+    before, after = review.win_percent(cp_before, None), review.win_percent(cp_after, None)
+    loss = review.cp_loss(cp_before, cp_after, color)
+    assert review.classify(before, after, color, "e2e4", "d2d4", loss)[0] == expected
+
+
+def test_cp_loss_skips_mates():
+    assert review.cp_loss(None, 300, "white") is None and review.cp_loss(300, None, "black") is None
+
+
+def test_cp_check_never_softens_win_percent():
+    # Near equality win% is stricter: 0 -> -200 cp is a blunder by win% (≈17.6%), only "inaccuracy" by cp.
+    before, after = review.win_percent(0, None), review.win_percent(-200, None)
+    assert review.classify(before, after, "white", "e2e4", "d2d4", 200)[0] == "blunder"
+
+
+def ev(cp=None, mate=None, win=None):
+    return {"cp": cp, "mate": mate, "win": review.win_percent(cp, mate) if win is None else win}
+
+
+@pytest.mark.parametrize(
+    "before, after, color, expected",
+    [
+        (ev(mate=2), ev(cp=1500), "white", "mistake"),       # mate in 2 thrown away, still +15: win% says "good"
+        (ev(mate=-1), ev(cp=-1200), "black", "mistake"),     # Black's mate in 1
+        (ev(mate=7), ev(cp=1500), "white", "inaccuracy"),    # a long mate
+        (ev(mate=2), ev(mate=3), "white", "best"),           # still mating
+        (ev(mate=1), ev(win=100.0), "white", "best"),        # delivered mate another way: no eval after mate
+        (ev(cp=-1083), ev(cp=-2507), "white", "blunder"),    # game 42, 32.c5
+    ],
+)
+def test_label(before, after, color, expected):
+    assert review.label(before, after, color, "e2e4", "d2d4")[0] == expected
+
+
+def test_label_keeps_the_engine_move_best():
+    assert review.label(ev(mate=12), ev(cp=1500), "white", "e2e4", "e2e4")[0] == "best"  # mate lost to search depth
+
+
+def test_explanation_in_a_decided_position_uses_the_eval():
+    m = {"san": "c5", "color": "white", "classification": "blunder", "best_san": "Qa7", "refutation_san": "Rxa4",
+         "win_before": review.win_percent(-1083, None), "win_after": review.win_percent(-2507, None),
+         "eval_before": "-10.8", "eval_after": "-25.1", "material_loss": 9}
+    text = review.explain(m)
+    assert "the evaluation went from -10.8 to -25.1" in text and "2% to 2%" not in text
+    assert "After Rxa4 you lose the queen." in text and text.endswith("Better was Qa7.")
+
+
 def test_engine_move_is_best_even_if_eval_drops():
     # Engine's own move can show a drop due to search noise; it is still "best".
     assert review.classify(60, 50, "white", "g1f3", "g1f3") == ("best", 10)

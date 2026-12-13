@@ -87,7 +87,7 @@ def build_rows(fens: list[str], moves: list[tuple[str, str]], evals: list[dict],
             uci, san = moves[ply - 1]
             color = mover(ply - 1, start_white)
             before = evals[ply - 1]
-            cls, drop = review.classify(before["win"], ev["win"], color, uci, before["best"])
+            cls, drop = review.label(before, ev, color, uci, before["best"])
             c = clock_info[ply - 1]
             row.update(move_uci=uci, san=san, color=color, classification=cls, win_drop=round(drop, 2),
                        accuracy=round(review.move_accuracy(before["win"], ev["win"], color), 1),

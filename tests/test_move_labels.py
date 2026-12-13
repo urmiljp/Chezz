@@ -4,7 +4,7 @@ import io
 import chess
 import chess.pgn
 
-from chezz import analysis, db, ingest, openings, puzzles, review, tactics
+from chezz import analysis, db, ingest, openings, plan, puzzles, review, tactics, weakness
 
 
 def store(con, pgn: str, wins: list[float], engine_best: dict[int, str] | None = None,
@@ -49,6 +49,31 @@ def test_book_moves_stop_at_first_move_out_of_book(con):
     assert "book move" in r["moves"][0]["explanation"]
     # Book moves are never errors, so they don't feed the weakness profile.
     assert tactics.book_plies(con, con.execute("SELECT * FROM move_evals ORDER BY ply").fetchall()) == {1, 2, 3, 4}
+    # Nor do they count as moves in its rates: of Black's 1...c5 2...d6 3...a5 only 3...a5 is counted.
+    p = weakness.profile(con)
+    assert p["summary"]["moves"] == 1 and p["phases"][0]["moves"] == 1
+
+
+def test_book_follows_transpositions(con):
+    # 1.Nf3 Nc6 2.e4 e5 3.d4 is the Scotch Game by transposition (game 36); 2.e4 is not a listed book move
+    # from the Nf3 Nc6 position, but every position reached is a named one, as the Openings page counts it.
+    openings.load_eco(con)
+    gid = store(con, head() + "1. Nf3 Nc6 2. e4 e5 3. d4 a5 *", [50] * 7)
+    assert [m["classification"] for m in analysis.load_review(con, gid)["moves"]][:5] == ["book"] * 5
+    pgn = con.execute("SELECT pgn FROM games WHERE id = ?", (gid,)).fetchone()[0]
+    assert openings.deviations(con, pgn, "black")["left_book"]["ply"] == 6
+
+
+def test_progress_tag_share_counts_moves_not_ply_numbers(con):
+    # Two games in one month, each with a fork on its ply 2: that is 2 fork moves out of 2 errors, not 1.
+    for moves in ("1. e4 e5 *", "1. d4 d5 *"):
+        store(con, '[Date "2026.11.05"]\n' + head() + moves, [50, 50, 50])
+    for run_id in (r[0] for r in con.execute("SELECT id FROM analysis_runs")):
+        con.execute("UPDATE move_evals SET classification = 'blunder' WHERE run_id = ? AND ply = 2", (run_id,))
+        con.execute("INSERT INTO move_tags (run_id, ply, tag, kind) VALUES (?, 2, 'fork', 'allowed')", (run_id,))
+    con.commit()
+    month = plan.progress(con)["weakness_months"][0]
+    assert month["errors"] == 2 and month["shares"]["fork"] == 100.0
 
 
 def test_no_book_without_the_standard_start(con):

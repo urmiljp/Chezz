@@ -14,6 +14,12 @@ CLASSES = ("book", "best", "good", "inaccuracy", "mistake", "blunder")
 INACCURACY, MISTAKE, BLUNDER = 5.0, 10.0, 15.0
 BEST_TOLERANCE = 1.0  # a different move that loses less than this is still "best"
 ONLY_MOVE_GAP = 15.0  # best move is an "only move" when the second-best line is this much worse (win%)
+# Win% saturates beyond about ±7 pawns (and is capped at ±10), so in a decided game even a hung queen loses
+# no win%. A second check on raw centipawn loss catches those; below about ±7 pawns win% is always the stricter.
+CP_INACCURACY, CP_MISTAKE, CP_BLUNDER = 200, 400, 700
+# Throwing away a forced mate while still winning costs almost no win% (100 -> ~97). A short mate (this many
+# moves or fewer) missed is a mistake, a longer one an inaccuracy.
+LOST_MATE_MISTAKE = 3
 
 
 def win_percent(cp: int | None, mate: int | None) -> float:
@@ -35,18 +41,39 @@ def is_only_move(played: str | None, best: str | None, win_best: float, second_w
     return mover_view(win_best, color) - mover_view(second_win, color) >= ONLY_MOVE_GAP
 
 
-def classify(win_before: float, win_after: float, color: str, played: str, best: str | None) -> tuple[str, float]:
-    """Return (classification, drop) where drop is the mover's lost win% (>= 0)."""
+def label(before: dict, after: dict, color: str, played: str, best: str | None) -> tuple[str, float]:
+    """Classify a move from the evals (White POV; keys win, cp, mate) of the positions before and after it.
+    Win% loss, raised by centipawn loss and by throwing away a forced mate, which win% barely sees."""
+    cls, drop = classify(before["win"], after["win"], color, played, best, cp_loss(before["cp"], after["cp"], color))
+    sign = 1 if color == "white" else -1
+    had_mate = (before["mate"] or 0) * sign
+    still = (after["mate"] or 0) * sign > 0 or mover_view(after["win"], color) == 100  # mate on the board counts
+    if played != best and had_mate > 0 and not still:
+        cls = max(cls, "mistake" if had_mate <= LOST_MATE_MISTAKE else "inaccuracy", key=CLASSES.index)
+    return cls, drop
+
+
+def cp_loss(cp_before: int | None, cp_after: int | None, color: str) -> int | None:
+    """Centipawns the mover gave up (White-POV scores in). None when either side is a mate or game end."""
+    if cp_before is None or cp_after is None:
+        return None
+    return max(0, (cp_before - cp_after) if color == "white" else (cp_after - cp_before))
+
+
+def classify(win_before: float, win_after: float, color: str, played: str, best: str | None,
+             loss_cp: int | None = None) -> tuple[str, float]:
+    """Return (classification, drop) where drop is the mover's lost win% (>= 0). With `loss_cp`, the
+    harsher of the win% and centipawn-loss classes wins (see CP_BLUNDER)."""
     drop = max(0.0, mover_view(win_before, color) - mover_view(win_after, color))
-    if played == best or drop < BEST_TOLERANCE:
+    if played == best:
         return "best", drop
-    if drop < INACCURACY:
-        return "good", drop
-    if drop < MISTAKE:
-        return "inaccuracy", drop
-    if drop < BLUNDER:
-        return "mistake", drop
-    return "blunder", drop
+    cls = ("best" if drop < BEST_TOLERANCE else "good" if drop < INACCURACY else "inaccuracy" if drop < MISTAKE
+           else "mistake" if drop < BLUNDER else "blunder")
+    if loss_cp is not None:
+        by_cp = ("blunder" if loss_cp >= CP_BLUNDER else "mistake" if loss_cp >= CP_MISTAKE
+                 else "inaccuracy" if loss_cp >= CP_INACCURACY else "best")
+        cls = max(cls, by_cp, key=CLASSES.index)
+    return cls, drop
 
 
 def move_accuracy(win_before: float, win_after: float, color: str) -> float:
@@ -189,7 +216,11 @@ def explain(m: dict) -> str:
         parts.append(f"{m['san']} is a good move." + (f" {best} was slightly more precise." if best else ""))
     else:
         label = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder"}[cls]
-        parts.append(f"{m['san']} is {label}: {poss} winning chances went from {before}% to {after}%.")
+        # In a decided position win% hardly moves (see CP_BLUNDER): say what the evaluation did instead.
+        saturated = before == after and m.get("eval_before")
+        change = (f"the evaluation went from {m['eval_before']} to {m['eval_after']} (White's view)" if saturated
+                  else f"{poss} winning chances went from {before}% to {after}%")
+        parts.append(f"{m['san']} is {label}: {change}.")
         if mate_before > 0 and mate_after <= 0:
             parts.append(f"{had} mate in {mate_before} starting with {best}.")
         elif mate_after < 0:
@@ -199,7 +230,7 @@ def explain(m: dict) -> str:
         elif refute:
             parts.append(f"The strongest reply is {refute}.")
         if best and not (mate_before > 0 and mate_after <= 0):
-            parts.append(f"Better was {best}, keeping {poss} winning chances around {before}%.")
+            parts.append(f"Better was {best}." if saturated else f"Better was {best}, keeping {poss} winning chances around {before}%.")
     if m.get("only_move"):
         parts.append("It was the only move: every other move was much worse.")
     elif m.get("missed_chance"):

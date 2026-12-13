@@ -101,7 +101,7 @@ def progress(con: sqlite3.Connection) -> dict:
         "WHERE m.classification IN ('inaccuracy', 'mistake', 'blunder') AND g.date IS NOT NULL GROUP BY 1 ORDER BY 1"):
         months[r["month"]] = {"month": r["month"], "errors": r["errors"], "shares": {}}
     for r in con.execute(
-        "SELECT substr(g.date, 1, 7) AS month, t.tag, count(DISTINCT t.ply) AS n FROM games g "
+        "SELECT substr(g.date, 1, 7) AS month, t.tag, count(DISTINCT t.run_id || '-' || t.ply) AS n FROM games g "  # moves, not ply numbers
         "JOIN latest_runs lr ON lr.game_id = g.id JOIN move_evals m ON m.run_id = lr.run_id AND m.color = g.user_color "
         "JOIN move_tags t ON t.run_id = m.run_id AND t.ply = m.ply WHERE g.date IS NOT NULL GROUP BY 1, 2"):
         if r["month"] in months:

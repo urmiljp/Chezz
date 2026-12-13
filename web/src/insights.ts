@@ -130,7 +130,7 @@ export async function renderInsights(root: HTMLElement): Promise<View> {
                   h('span', { style: `width:${(100 * t.missed) / maxTag}%;background:${slot(1)}` }))),
                 h('td', { class: 'num' }, `${t.allowed} / ${t.missed}`))))
             : h('p', { class: 'muted small' }, 'No tactical motifs found in your errors.')),
-        h('section', { class: 'card' }, h('h3', {}, 'Game phase'), h('p', { class: 'muted small' }, 'Errors per 100 of your moves'),
+        h('section', { class: 'card' }, h('h3', {}, 'Game phase'), h('p', { class: 'muted small' }, 'Errors per 100 of your moves, book moves left out'),
           h('table', { class: 'bars' }, p.phases.map((ph) => h('tr', { title: `${ph.moves} moves, ${ph.errors} errors` },
             h('td', {}, ph.phase[0].toUpperCase() + ph.phase.slice(1)),
             h('td', { class: 'w100' }, bar(phaseRate(ph), maxPhase)),
